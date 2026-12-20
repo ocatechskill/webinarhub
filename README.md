@@ -1,15 +1,27 @@
 # WebinarHub — Multi-Webinar Ticketing Platform
 
-A multi-webinar management and ticketing web application designed to run entirely on **$0 free-tier infrastructure** (Vercel Hobby, Supabase Free, YouTube Live, Lemon Squeezy, Resend, Cloudflare R2, Sentry Free).
+A multi-webinar management and ticketing web application designed to run entirely on
+**$0 free-tier infrastructure**: Vercel Hobby · Supabase Free · YouTube Live (Unlisted) ·
+**Paystack** (NGN payments) · Resend Free · Sentry Free · GitHub Actions (cron fallback).
 
-> 📄 **Full product spec & technical plan:** [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md)
+> 📄 **Product spec & architecture:** [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md)
+> 🚀 **Going live:** [DEPLOYMENT.md](./DEPLOYMENT.md)
+> 📋 **Phase plans:** [3](./PHASE3_PLAN.md) · [4](./PHASE4_PLAN.md) · [5](./PHASE5_PLAN.md)
 
 ## Repository layout
 
 ```
 .
 ├── IMPLEMENTATION_PLAN.md   # Product spec, architecture, roadmap (source of truth)
-├── README.md
+├── DEPLOYMENT.md            # Vercel/Supabase/Paystack/Resend/Sentry runbook + smoke checklist
+├── PHASE3_PLAN.md           # Realtime, analytics, lifecycle automation (3A–3C built)
+├── PHASE4_PLAN.md           # Deployment prep, hardening, limits (4A–4C built)
+├── PHASE5_PLAN.md           # Post-launch: organizer payouts, certificates, scale
+├── .github/workflows/       # cron.yml — free cron fallback (reminders + lifecycle)
+├── scripts/                 # simulate-webhook.mjs — local Paystack webhook testing
+├── supabase/
+│   ├── migrations/          # 0001 init · 0002 payments · 0003 email_events · 0004 analytics
+│   └── seed.sql             # optional demo data for first registered user
 └── webinar-app/             # Next.js 14 application (App Router, TypeScript, Tailwind)
 ```
 
@@ -18,38 +30,48 @@ A multi-webinar management and ticketing web application designed to run entirel
 ```bash
 cd webinar-app
 npm install
-npm run dev        # http://localhost:3000
+cp .env.example .env.local   # then fill in the values (see below)
+npm run dev                  # http://localhost:3000
 ```
 
-No environment variables are required yet — the app currently runs on a local mock data
-layer (browser localStorage). Supabase wiring arrives in Phase 2 (see plan §8).
+Run the SQL migrations in `supabase/migrations/` (Supabase → SQL Editor) before
+first use. Local Paystack webhook testing: `node scripts/simulate-webhook.mjs <reference>`.
 
 ## Current status
 
 | Phase | Scope | Status |
 |---|---|---|
-| 0 | Foundation — accounts & free-tier provisioning | ⏸️ Awaiting accounts |
-| 1 | Core app UI — auth, organizer dashboard, public pages, ticket flow (mock data) | ✅ Complete |
-| 2 | Webinar lifecycle — Supabase DB/auth, payments, YouTube Live, email | 🔜 Next |
-| 3 | Realtime & analytics | — |
-| 4 | Polish & free-tier hardening | — |
+| 0 | Foundation — accounts & free-tier provisioning | 🟡 Partial (Supabase ✅, Paystack/Resend keys pending) |
+| 1 | Core app UI — auth, dashboard, public pages, ticket flow | ✅ Complete |
+| 2 | Supabase DB/auth + RLS, Paystack payments (NGN), emails, YouTube lobby | 🟢 Code complete — **awaiting keys + SQL runs to test** |
+| 3 | Realtime (spots-left, lobby presence), analytics charts, lifecycle cron + replay emails | 🟢 3A–3C built — awaiting test |
+| 4 | Sentry, security headers/CSP, error boundaries, /limits, deployment runbook, Actions cron | 🟢 Built — **deployment is the remaining step** |
+| 5 | Organizer payouts (Paystack Transfers), cover images, certificates, hardening | 📋 Planned — see PHASE5_PLAN.md |
 
-## Phase 1 features (testable now)
+## Features (all built, testing pending keys)
 
-- Landing page with upcoming webinars
-- Mock auth (login/register, no passwords yet)
-- Organizer dashboard: stats, webinar table, publish/unpublish
-- Create/edit webinar form: details, speakers, ticket types (free + paid)
-- Public webinar page `/w/[slug]` with live countdown and free-ticket claiming
-- Ticket page `/t/[ticketId]` with access code, waiting room / lobby states, replay placeholder
-- Demo data reset (webinar detail page → Demo controls)
+- **Attendees:** public webinar pages with live countdown, free-ticket claims,
+  Paystack checkout (card/bank transfer/USSD/Apple·Google Pay, ₦), ticket page
+  with access code, pending-payment state, lobby presence headcount, live stream
+  embed, 90-day replay
+- **Organizers:** dashboard, webinar create/edit (details, speakers, ticket
+  types in ₦, YouTube streaming link), publish/unpublish + manual status
+  override, analytics charts (views, conversion, revenue), payments ledger with
+  refunds, reminder/lifecycle/replay email automation
+- **Admin:** `/admin` payments ledger (GMV, fee estimates, success rate,
+  per-row verify), TEST/LIVE banner, allowlist-gated via `ADMIN_EMAILS`
+- **Platform:** `/limits` free-tier transparency page, CSP + security headers,
+  10-webinars/month cap enforced, graceful degradation everywhere (missing
+  keys → features skip with clear messages, never crash)
 
-## Environment variables (Phase 2)
+## Environment variables
 
-Copy `webinar-app/.env.example` to `webinar-app/.env.local` and fill in when the
-corresponding services are provisioned. Never commit real keys.
+Copy `webinar-app/.env.example` → `webinar-app/.env.local` and fill in as each
+service is provisioned (Supabase, Paystack test keys, Resend, cron secret,
+Sentry DSN, admin emails). Never commit real keys — `.env.local` is gitignored.
 
 ## Tech stack
 
-Next.js 14 (App Router) · TypeScript · Tailwind CSS · (Phase 2) Supabase · YouTube Live ·
-Lemon Squeezy · Resend · Cloudflare R2 · Sentry — all on free tiers.
+Next.js 14 (App Router) · TypeScript · Tailwind CSS · Supabase (Postgres + Auth +
+Realtime + RPCs) · Paystack (Inline + webhooks, NGN/kobo) · YouTube Live embeds ·
+Resend · Chart.js (lazy) · Sentry (DSN-gated) — all on free tiers, $0 fixed cost.
