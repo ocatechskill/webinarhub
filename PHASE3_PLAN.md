@@ -1,6 +1,8 @@
 # Phase 3 Plan — Realtime, Analytics & Lifecycle Automation
 
-> Status: **PLANNED** (not started). Depends on Phase 2 being tested with live keys.
+> Status: **3A + 3B BUILT** (commit `1f7e77c`, awaiting SQL run 0004 + keys to test).
+> **3C (lifecycle cron + replay email) and 3D (Q&A stretch) NOT started.**
+> Depends on Phase 2 being tested with live keys.
 > Constraint carried over: $0 free-tier infrastructure only.
 
 ---
