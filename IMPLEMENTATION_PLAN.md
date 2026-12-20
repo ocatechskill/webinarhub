@@ -15,7 +15,7 @@
 | Backend / API | Supabase Pro / Railway Pro | **Supabase Free Tier** | 500GB DB, 5GB storage, 500K auth users, 1M Edge Function invocations/mo |
 | Auth | Clerk (paid above 10K MAU) | **Supabase Auth (free)** | Built into Supabase free tier, 500K users |
 | Webinar Streaming | Zoom API (paid) / Livestorm (paid) | **YouTube Live (free) + Vimeo free webinars** | YouTube Live is $0 with no hard viewer cap (has concurrency limits). Vimeo free allows up to 750 HD hours/yr. Twitch live is free with 10 concurrent VOD views |
-| Ticketing | Stripe (2.9% + 30¢ per txn) | **Lemon Squeezy free tier** (primary), **Buy Me a Coffee** (fallback) | 5% + 30¢ per transaction, $0 platform overhead, real webhooks |
+| Ticketing | Stripe (2.9% + 30¢ per txn) | **Paystack** (Nigeria, NGN default) | 1.5% + ₦100 local (capped ₦2,000), $0 integration fee, real webhooks, local rails (cards incl. Verve, bank transfer, USSD, Apple/Google Pay) |
 | Email/Transactions | Resend Paid / Postmark | **Resend Free (3K msgs/mo, 100/day)** | Enough for low-ticket volumes; escalate to Amazon SES free (62K/mo) |
 | File/Asset Storage | S3 + CloudFront | **Cloudflare R2 (free 10GB) / Supabase Storage free** | Supabase 5GB storage, R2 free 10GB |
 | Cron / Scheduling | Railway cron (paid) | **Supabase Edge Functions cron (free)** | Triggers via `supabase functions deploy` + scheduled cron on free tier |
@@ -72,19 +72,34 @@ Mitigation: keep the webinar video `unlisted/private`. Only users with a valid t
 - Use for smaller, audience-intimate webinars (<500 viewers)
 - API: 25,000 requests/day; free tier supports private uploads (gate by Vimeo token)
 
-### 2.6 Payment Provider Selection
+### 2.6 Payment Provider — Paystack (NGN default)
 
-| | Lemon Squeezy | Ko-fi | Buy Me a Coffee |
-|---|---|---|---|
-| Webhook | ✅ Real, $0 | ❌ (store-only) | ✅ (200 req/mo) |
-| Fee | 5% + 30¢ | ~5% | 5% |
-| Multi-variant tickets | ✅ | ✅ | ✅ |
-| Refunds | ✅ | ✅ | ✅ |
-| VAT/tax | ✅ handles globally | ❌ | ❌ |
-| API rate limit | 100 req/min | 600 req/min | 100 req/min |
-| Free-tier usable | ✅ | ✅ | ✅ |
+**Why Paystack over Lemon Squeezy / Stripe:**
+- Stripe does not operate for Nigerian merchants; Lemon Squeezy charges 5% + 30¢ and has no Nigerian local rails.
+- Paystack: built for Nigeria/Africa, settles in NGN to a Nigerian bank account (T+1, free), supports Verve cards, bank transfer, USSD, Apple/Google Pay, mobile money (GH/KE), and accepts international cards.
+- $0 integration/maintenance fees; pay only per transaction.
 
-**Decision: Lemon Squeezy.** Real webhook, global tax handling, and variant support (GA, VIP ticket types) at $0 platform fee. Buy Me a Coffee is the fallback if LS API has issues.
+**Fees (Nigeria, verified Dec 2026):**
+| Channel | Fee |
+|---|---|
+| Local cards / USSD | 1.5% + ₦100 (₦100 waived under ₦2,500), **capped at ₦2,000/txn** |
+| International cards | 3.9% + ₦100 |
+| Dedicated virtual accounts (DVA) | 1% per txn, capped ₦300 |
+| Payout transfers (to organizers, Phase 3) | ₦10 (≤₦5k) / ₦25 (≤₦50k) / ₦50 (>₦50k) |
+| Settlement | Free, automatic, T+1 |
+
+**Integration architecture:**
+- **Mode:** Paystack Inline JS popup (`js.paystack.co/v1/inline.js`) — buyer stays on our page; hosted-checkout redirect as fallback.
+- **Keys:** `pk_...` (public) in browser for the inline popup; `sk_...` (secret) **server-side only** in Supabase Edge Functions. Never `NEXT_PUBLIC_`.
+- **Amounts:** Paystack expects **kobo** (₦ × 100). All DB amounts stored as `amount_kobo bigint`.
+- **References:** we generate a unique `reference` (`WBH-XXXXXXXXXX`) per purchase, stored in `payments` before checkout; Paystack echoes it back on webhook/verify.
+- **Webhook:** `charge.success` / `transfer.success` / `refund.processed` events POST to Supabase Edge Function `/functions/v1/paystack-webhook`. Verify `x-paystack-signature` = HMAC-SHA512(raw body, PAYSTACK_SECRET_KEY). Idempotent upsert by reference.
+- **Verification:** never trust the browser callback alone — after `onCallback`, the client calls an Edge Function that verifies against `GET /transaction/verify/{reference}` before flipping the ticket to `valid`.
+- **Ticket states:** free tickets → `valid` immediately; paid tickets → ticket created as `pending` at initialize, flipped to `valid` on verified payment, `refunded` on refund event.
+- **Test mode:** instant (`pk_test_…` / `sk_test_…`, test cards). **Live mode** requires Paystack KYC (BVN, NIN, ID, business/cac docs) — do this before launch, not during development.
+- **Payout model (decision):** MVP = platform Paystack account collects all ticket revenue; organizer payouts (Transfer API or subaccounts with platform fee split) ship in Phase 3.
+
+**Refunds:** Edge Function calls `POST /refund` with the transaction id; `refund.processed` webhook sets `payments.status = 'refunded'` + `tickets.status = 'refunded'` and triggers the refund email.
 
 ### 2.7 Resend (Email — $0 up to 3K msgs/mo)
 - 3,000 emails/mo, 100/day cap on free tier
@@ -124,12 +139,15 @@ Mitigation: keep the webinar video `unlisted/private`. Only users with a valid t
 ## 3. Data Flow (Ticket-to-Attendance at $0)
 
 1. **Organizer creates webinar** → `create-webinar` Edge Function → Supabase Postgres (`webinars`, `moderators`, `speakers`, `tickets` tables)
-2. **Lemon Squeezy product is created** (via API: `POST /v1/products`) → webhook configured to hit `/api/webhooks/ls`
-3. **LS product ID stored** in DB (`webinars.lemon_squeezy_product_id`)
-4. **Organizer publishes page** → public route `/w/[slug]` renders webinar details, speakers, countdown, and "Get Ticket" button (links to LS checkout with `?webinarId=`)
-5. **User purchases ticket**
-   - Free ticket: "Claim Free Ticket" → `claim-free-ticket` Edge Function → creates `ticket` row (price 0, no payment)
-   - Paid ticket: LS webhook fires → `handle-ls-webhook` Edge Function → verifies HMAC → creates `ticket` row
+2. **Paystack webhook configured** in Paystack dashboard → points to Supabase Edge Function `/functions/v1/paystack-webhook`
+3. **Organizer publishes page** → public route `/w/[slug]` renders webinar details, speakers, countdown, and "Get Ticket" panel
+4. **User claims ticket**
+   - Free ticket: `claim_ticket` RPC (security definer) → atomic capacity/duplicate checks → `ticket` row `valid` immediately
+   - Paid ticket: `initialize_ticket_payment` RPC → creates `payments` row (`pending`) + `ticket` row (`pending`) with unique `reference` → returns `{reference, amount_kobo, email, name}` → browser opens **Paystack Inline popup** (pk key)
+5. **Payment confirmed**
+   - Client `onCallback` fires → Edge Function verifies reference via Paystack API → flips ticket to `valid`, payment to `paid`
+   - Independently, Paystack webhook (`charge.success`, HMAC-verified, idempotent) does the same — whichever arrives first wins
+   - Bank-transfer channel: ticket stays `pending` until funds land → webhook flips it → email confirms
 6. **Email sent** via Resend: confirmation with **personal ticket URL** `/t/[ticketId]` (only accessible to that user)
 7. **Day of webinar**: Supabase cron fires 1 hour before
 8. **Lobby opens**: `/t/[ticketId]` → checks ticket validity → renders YouTube live embed with short-lived JWT
@@ -143,7 +161,9 @@ Mitigation: keep the webinar video `unlisted/private`. Only users with a valid t
 | Failure | Trigger | Mitigation |
 |---|---|---|
 | Supabase auto-pause (7 days inactive) | Org inactive >7d | Daily cron ping (1 Edge Function call) |
-| Lemon Squeezy rate limit | Burst during high traffic | Queue in Supabase Postgres, process sequentially |
+| Paystack webhook lost/delayed | Ticket stuck `pending` after payment | Client-side verify fallback + **reconciliation cron** every 15 min: `GET /transaction/{ref}` for all `pending` payments older than 5 min |
+| Abandoned paid checkouts | Capacity check passed but never paid | Ticket stays `pending`; capacity only commits on verified payment; cron releases `pending` payments older than 60 min (marks `abandoned`) |
+| Oversell race (two buyers, last seat) | Both initialize before either pays | Webhook re-checks capacity; second payment auto-flagged for refund in admin queue |
 | Resend 100/day cap | >100 confirmations/day | Pre-emptively switch to Amazon SES for high-volume orgs |
 | YouTube API quota (10K units/day) | Huge number of live starts | Pool 2 YouTube OAuth accounts per org; cache stream status |
 | Vercel 100GB bandwidth | Asset-heavy pages | Serve assets from Cloudflare R2 with signed URLs; `next/image` + ISR |
@@ -171,8 +191,9 @@ Streaming:  YouTube Live (free, unlisted/private videos)
             └─ VOD: 90-day retention
             Vimeo Free (backup for <500 audience, HD)
 
-Payment:    Lemon Squeezy Free (5% + 30¢, $0 overhead, real webhooks)
-            └─ Fallback: Buy Me a Coffee (5%, API + webhooks)
+Payment:    Paystack (NGN default; 1.5% + ₦100 local, capped ₦2,000)
+            └─ Inline JS popup + verified webhooks (Supabase Edge Function)
+            └─ Channels: card (incl. Verve), bank transfer, USSD, Apple/Google Pay
 
 Email:      Resend Free (3K msgs/mo, 100/day)
             └─ Escalate to: Amazon SES free (62K/mo, $0)
@@ -218,7 +239,7 @@ This keeps the app **100% $0-operable** while providing a clear upgrade path.
 | Supabase | $0 | >500GB DB, >5GB storage, >1M Edge calls |
 | YouTube | $0 | >30k concurrent (unlikely) |
 | Vimeo | $0 | >750 HD hours/yr |
-| Lemon Squeezy | 5% + 30¢ per txn | — (no flat fee) |
+| Paystack | 1.5% + ₦100 per local txn (capped ₦2,000) | — (no flat fee) |
 | Resend | $0 | >3K emails/mo |
 | R2 | $0 | >10GB storage |
 | Sentry | $0 | >5K errors/mo |
@@ -226,7 +247,7 @@ This keeps the app **100% $0-operable** while providing a clear upgrade path.
 
 **Monthly fixed cost: $0.** Variable cost = payment processor fee on ticket revenue (passed through in ticket pricing).
 
-Example: single webinar at 100 tickets × $20 = $2,000 revenue → LS fee ≈ $130 (~6.5%). No fixed monthly cost.
+Example: single webinar at 100 tickets × ₦20,000 = ₦2,000,000 revenue → Paystack fee = 100 × (₦300 + ₦100) = **₦40,000 (2%)**. No fixed monthly cost. (Lemon Squeezy would have charged ≈ ₦146,000 — 5% + 30¢/txn ≈ ₦465 — so Paystack is dramatically cheaper for Nigerian sales.)
 
 ### 6.2 Honest Note on "Zero Fees"
 No payment processor has a 0-fee card transaction — card network fees (Visa/Mastercard) are unavoidable. The "$0 claim" applies to **our platform cost**, not the card fees.
@@ -367,7 +388,7 @@ All services have **free-to-paid migration paths** requiring no re-architecture:
 
 1. **Vercel**: Hobby → Pro ($20/mo) at >100GB bandwidth — **0 code changes**
 2. **Supabase**: Free → Pro ($25/mo) at >500GB DB — **0 code changes**
-3. **Lemon Squeezy**: ~5% fee is constant; switch to **Stripe** ($2.9%+30¢) at scale
+3. **Paystack**: fee scales down with volume discounts; add **subaccounts** (organizers collect directly, platform fee split) or **Transfer API** payouts at scale
 4. **Resend**: 3K/mo → **SES** (free 62K/mo) or **Resend Pro** ($20/mo)
 5. **Sentry**: 5K errors → Pro ($29/mo)
 6. **R2**: 10GB → scales at **$0.015/GB** after
@@ -383,7 +404,7 @@ Total migration cost at 100K attendee scale: ~$120–150/mo (Vercel Pro + Supaba
 | Vercel project | 1 | Hobby | $0 |
 | Supabase project | 1 | Free | $0 |
 | YouTube OAuth | 1 per speaker | Google Cloud | $0 |
-| Lemon Squeezy store | 1 | $0 overhead | 5% + 30¢ per txn |
+| Paystack account | 1 | $0 integration/maintenance | 1.5% + ₦100 per local txn (capped ₦2,000) |
 | Resend | 1 | 3K msgs/mo | $0 |
 | Amazon SES (escalation) | 1 | 62K msgs/mo | $0 |
 | Cloudflare R2 bucket | 1 | 10GB | $0 |
@@ -402,7 +423,7 @@ The original plan's paid SaaS dependencies are fully replaced by free platforms 
 
 - **Supabase Free** replaces paid Postgres/Auth/Edge Functions — the only free option with RLS + Realtime + Edge Functions + storage together.
 - **YouTube Live** replaces paid webinar platforms (Zoom/Streamyard) — $0, no hard concurrency cap below ~30k, real start/stop APIs, 90-day VOD.
-- **Lemon Squeezy** replaces Stripe for ticketing at $0 platform fee with real webhooks and global VAT.
+- **Paystack** replaces Stripe/Lemon Squeezy for ticketing — NGN default, Nigerian local rails (Verve, bank transfer, USSD), 1.5% + ₦100 capped at ₦2,000, real webhooks.
 - **Resend → SES** replaces paid transactional email with free 62K/month.
 - **R2** replaces S3 for assets at $0.
 - **In-app analytics via Postgres + Chart.js** replaces Mixpanel/PostHog at $0.
