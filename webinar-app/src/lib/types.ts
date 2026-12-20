@@ -109,6 +109,53 @@ export interface TicketPaymentInfo {
   paidAt: string | null;
 }
 
+// ---- Phase 5: organizer payouts ----
+
+export type PayoutStatus = "pending" | "processing" | "paid" | "failed";
+
+export interface OrganizerRecipient {
+  id: string;
+  orgId: string;
+  recipientCode: string;
+  bankName: string | null;
+  accountLast4: string | null;
+  accountName: string | null;
+  verified: boolean;
+}
+
+export interface Payout {
+  id: string;
+  orgId: string;
+  amountKobo: number;
+  status: PayoutStatus;
+  reference: string | null;
+  paystackTransferCode: string | null;
+  periodStart: string | null;
+  periodEnd: string | null;
+  requestedAt: string;
+  executedAt: string | null;
+  paidAt: string | null;
+  failureReason: string | null;
+  orgName?: string; // admin view only
+}
+
+export interface WebinarEarnings {
+  webinarId: string;
+  title: string;
+  tickets: number;
+  paidKobo: number;
+  refundedKobo: number;
+  feeKobo: number;
+  netKobo: number;
+}
+
+export interface OrganizerEarnings {
+  byWebinar: WebinarEarnings[];
+  pendingPayoutKobo: number;
+  paidOutKobo: number;
+  availableKobo: number;
+}
+
 export interface EmailEvent {
   id: string;
   ticketId: string;

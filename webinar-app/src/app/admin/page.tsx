@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { formatKobo, formatNaira } from "@/lib/format";
+import AdminPayoutQueue, { type AdminPayout } from "@/components/AdminPayoutQueue";
 
 interface LedgerRow {
   id: string;
@@ -52,6 +53,12 @@ export default function AdminPage() {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("all");
   const [verifyingRef, setVerifyingRef] = useState<string | null>(null);
 
+  // Payouts tab (Phase 5A)
+  const [tab, setTab] = useState<"payments" | "payouts">("payments");
+  const [payouts, setPayouts] = useState<AdminPayout[]>([]);
+  const [payoutsLoading, setPayoutsLoading] = useState(false);
+  const [payingId, setPayingId] = useState<string | null>(null);
+
   const isTestMode = (process.env.NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY ?? "").includes("test") ||
     (process.env.NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY ?? "").includes("REPLACE");
 
@@ -77,13 +84,57 @@ export default function AdminPage() {
     }
   }, []);
 
+  const loadPayouts = useCallback(async () => {
+    setPayoutsLoading(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const r = await fetch("/api/admin/payouts", {
+        headers: { Authorization: `Bearer ${session?.access_token}` },
+      });
+      if (r.ok) {
+        const j = await r.json();
+        setPayouts(j.payouts ?? []);
+      }
+    } catch {
+      // ledger fetch failure is non-fatal for this tab
+    } finally {
+      setPayoutsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (ready && !user) router.replace("/auth/login");
   }, [ready, user, router]);
 
   useEffect(() => {
-    if (user) load();
-  }, [user, load]);
+    if (user) {
+      load();
+      loadPayouts();
+    }
+  }, [user, load, loadPayouts]);
+
+  async function approvePayout(payoutId: string) {
+    if (!confirm("Approve this payout and send the Paystack transfer now?")) return;
+    setPayingId(payoutId);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const r = await fetch("/api/payouts/execute", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session?.access_token}`,
+        },
+        body: JSON.stringify({ payoutId }),
+      });
+      const j = await r.json();
+      if (!j.ok) alert(j.error ?? "Approval failed.");
+      await loadPayouts();
+    } catch {
+      alert("Approval request failed.");
+    } finally {
+      setPayingId(null);
+    }
+  }
 
   async function verifyRow(reference: string) {
     setVerifyingRef(reference);
@@ -122,6 +173,38 @@ export default function AdminPage() {
         {isTestMode ? "⚠️ TEST MODE — Paystack test keys in use. No real money moves." : "🟢 LIVE MODE — real transactions."}
       </div>
 
+      {/* Tabs */}
+      <div className="mb-6 flex gap-2">
+        {(["payments", "payouts"] as const).map((t) => (
+          <button
+            key={t}
+            onClick={() => setTab(t)}
+            className={`rounded-full px-4 py-1.5 text-sm capitalize ${
+              tab === t
+                ? "bg-indigo-600 text-white"
+                : "border border-slate-700 text-slate-400 hover:bg-slate-800"
+            }`}
+          >
+            {t}
+            {t === "payouts" && payouts.some((p) => p.status === "pending")
+              ? ` (${payouts.filter((p) => p.status === "pending").length})`
+              : ""}
+          </button>
+        ))}
+      </div>
+
+      {tab === "payouts" && (
+        <AdminPayoutQueue
+          payouts={payouts}
+          loading={payoutsLoading}
+          payingId={payingId}
+          onApprove={approvePayout}
+          onRefresh={loadPayouts}
+        />
+      )}
+
+      {tab === "payments" && (
+      <>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-3xl font-bold text-white">Payments ledger</h1>
@@ -280,6 +363,8 @@ export default function AdminPage() {
           of a tunnel. Signatures are verified with HMAC-SHA512 against your secret key.
         </p>
       </section>
+      </>
+      )}
     </div>
   );
 }

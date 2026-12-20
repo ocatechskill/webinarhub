@@ -1,6 +1,8 @@
 # Phase 5 Plan — Post-Launch: Payouts, Attendee Experience & Scale
 
-> Status: **PLANNED — not started.**
+> Status: **5A BUILT** (migration `0005_payouts.sql`, payouts server lib, 5 API
+> routes, webhook transfer events, organizer `/payouts` page, admin Payouts
+> tab) — awaiting SQL run + Paystack keys to test. 5B/5C/5D not started.
 > Prerequisites: Phases 2–4 tested with real keys, app deployed (DEPLOYMENT.md),
 > and the current test queue closed (SQL 0002–0004 + env keys).
 > Good news: 5A is **fully developable and testable in Paystack test mode** —

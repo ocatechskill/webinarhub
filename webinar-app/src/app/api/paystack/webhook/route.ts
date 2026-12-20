@@ -28,6 +28,8 @@ export async function POST(req: Request) {
     event?: string;
     data?: {
       reference?: string;
+      transferCode?: string;
+      reason?: string;
       transaction?: { id?: number };
     };
   };
@@ -40,8 +42,39 @@ export async function POST(req: Request) {
   try {
     const name = event.event ?? "";
 
-    if ((name === "charge.success" || name === "transfer.success") && event.data?.reference) {
+    if (name === "charge.success" && event.data?.reference) {
       await confirmPaymentByReference(event.data.reference);
+    } else if ((name === "transfer.success" || name === "transfer.failed") && event.data?.reference) {
+      // Organizer payout status updates (Phase 5A). Our `reference` (PAY-…)
+      // is echoed back by Paystack on the transfer object.
+      const db = adminClient();
+      const { data: payout } = await db
+        .from("payouts")
+        .select("id, status")
+        .eq("reference", event.data.reference)
+        .maybeSingle();
+      if (payout && payout.status !== "paid" && payout.status !== "failed") {
+        if (name === "transfer.success") {
+          await db
+            .from("payouts")
+            .update({
+              status: "paid",
+              paid_at: new Date().toISOString(),
+              ...(event.data.transferCode
+                ? { paystack_transfer_code: String(event.data.transferCode) }
+                : {}),
+            })
+            .eq("id", payout.id);
+        } else {
+          await db
+            .from("payouts")
+            .update({
+              status: "failed",
+              failure_reason: event.data.reason ?? "Transfer failed at Paystack.",
+            })
+            .eq("id", payout.id);
+        }
+      }
     } else if (name === "refund.processed") {
       // Refund initiated elsewhere (Paystack dashboard / our refund route already
       // updated locally). Keep state consistent if this arrives first.

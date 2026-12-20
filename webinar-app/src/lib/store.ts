@@ -6,6 +6,10 @@ import { supabase } from "./supabase";
 import { uidSafe } from "./ids";
 import type {
   Organization,
+  OrganizerEarnings,
+  OrganizerRecipient,
+  Payout,
+  PayoutStatus,
   Payment,
   PaymentChannel,
   PaymentStatus,
@@ -496,6 +500,113 @@ export async function getWebinarAnalytics(webinarId: string): Promise<WebinarAna
   const { data, error } = await supabase.rpc("get_webinar_analytics", { p_webinar_id: webinarId });
   if (error || !data) return null;
   return data as WebinarAnalyticsData;
+}
+
+// ---- Payouts (Phase 5A) ----
+
+function mapPayout(r: any): Payout {
+  return {
+    id: r.id,
+    orgId: r.org_id,
+    amountKobo: Number(r.amount_kobo),
+    status: r.status as PayoutStatus,
+    reference: r.reference ?? null,
+    paystackTransferCode: r.paystack_transfer_code ?? null,
+    periodStart: r.period_start ?? null,
+    periodEnd: r.period_end ?? null,
+    requestedAt: r.requested_at,
+    executedAt: r.executed_at ?? null,
+    paidAt: r.paid_at ?? null,
+    failureReason: r.failure_reason ?? null,
+    orgName: r.orgs?.name,
+  };
+}
+
+export async function getOrganizerEarnings(orgId: string): Promise<OrganizerEarnings> {
+  const { data, error } = await supabase.rpc("get_organizer_earnings", { p_org_id: orgId });
+  if (error) throw new Error(error.message);
+  const raw = data as {
+    by_webinar: {
+      webinar_id: string;
+      title: string;
+      tickets: number;
+      paid_kobo: number;
+      refunded_kobo: number;
+      fee_kobo: number;
+      net_kobo: number;
+    }[];
+    pending_payout_kobo: number;
+    paid_out_kobo: number;
+  };
+  const byWebinar = (raw?.by_webinar ?? []).map((w) => ({
+    webinarId: w.webinar_id,
+    title: w.title,
+    tickets: Number(w.tickets),
+    paidKobo: Number(w.paid_kobo),
+    refundedKobo: Number(w.refunded_kobo),
+    feeKobo: Number(w.fee_kobo),
+    netKobo: Number(w.net_kobo),
+  }));
+  const pendingPayoutKobo = Number(raw?.pending_payout_kobo ?? 0);
+  const paidOutKobo = Number(raw?.paid_out_kobo ?? 0);
+  const net = byWebinar.reduce((sum, w) => sum + w.netKobo, 0);
+  return {
+    byWebinar,
+    pendingPayoutKobo,
+    paidOutKobo,
+    availableKobo: Math.max(0, net - pendingPayoutKobo - paidOutKobo),
+  };
+}
+
+export async function listMyPayouts(): Promise<Payout[]> {
+  const { data, error } = await supabase
+    .from("payouts")
+    .select("*")
+    .order("requested_at", { ascending: false })
+    .limit(100);
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(mapPayout);
+}
+
+export async function getMyRecipient(orgId: string): Promise<OrganizerRecipient | null> {
+  const { data, error } = await supabase
+    .from("organizer_recipients")
+    .select("*")
+    .eq("org_id", orgId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return {
+    id: data.id,
+    orgId: data.org_id,
+    recipientCode: data.recipient_code,
+    bankName: data.bank_name,
+    accountLast4: data.account_last4,
+    accountName: data.account_name,
+    verified: data.verified,
+  };
+}
+
+const PAYOUT_ERRORS: Record<string, string> = {
+  BELOW_MINIMUM: "Minimum payout is ₦5,000.",
+  NO_RECIPIENT: "Add and verify your bank account first.",
+  NO_BALANCE: "No available balance to pay out.",
+  EXCEEDS_BALANCE: "Amount exceeds your available balance.",
+  NOT_AUTHORIZED: "Not authorized for this organization.",
+};
+
+export async function requestPayout(
+  orgId: string,
+  amountKobo: number
+): Promise<{ ok: true; payout: Payout } | { ok: false; error: string }> {
+  const { data, error } = await supabase.rpc("request_payout", {
+    p_org_id: orgId,
+    p_amount_kobo: amountKobo,
+  });
+  if (error) {
+    const code = error.message.replace(/"/g, "").trim();
+    return { ok: false, error: PAYOUT_ERRORS[code] ?? error.message };
+  }
+  return { ok: true, payout: mapPayout(data) };
 }
 
 // ---- Org helper ----

@@ -54,7 +54,7 @@ export interface PaystackTxData {
   [k: string]: unknown;
 }
 
-async function paystackRequest<T>(path: string, init?: RequestInit): Promise<T> {
+export async function paystackRequest<T>(path: string, init?: RequestInit): Promise<T> {
   if (!PS_SECRET) throw new Error("PAYSTACK_SECRET_KEY not configured.");
   const res = await fetch(PS_BASE + path, {
     ...init,
