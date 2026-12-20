@@ -2,33 +2,72 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import { getTicket, getWebinar } from "@/lib/store";
-import type { Ticket, Webinar } from "@/lib/types";
+import { useCallback, useEffect, useState } from "react";
+import { getPaymentForTicket, getTicket, getWebinar } from "@/lib/store";
+import { formatKobo } from "@/lib/format";
+import type { Ticket, TicketPaymentInfo, Webinar } from "@/lib/types";
 
 export default function TicketPage() {
   const params = useParams<{ ticketId: string }>();
   const [ticket, setTicket] = useState<Ticket | null>(null);
   const [webinar, setWebinar] = useState<Webinar | null>(null);
+  const [payment, setPayment] = useState<TicketPaymentInfo | null>(null);
   const [state, setState] = useState<"loading" | "invalid" | "ready">("loading");
+  const [checking, setChecking] = useState(false);
+  const [checkMsg, setCheckMsg] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const t = params.ticketId ? await getTicket(params.ticketId) : undefined;
+    if (!t) {
+      setState("invalid");
+      return;
+    }
+    const w = await getWebinar(t.webinarId);
+    if (!w) {
+      setState("invalid");
+      return;
+    }
+    setTicket(t);
+    setWebinar(w);
+    if (t.status === "pending") {
+      setPayment(await getPaymentForTicket(t.id));
+    }
+    setState("ready");
+  }, [params.ticketId]);
 
   useEffect(() => {
-    (async () => {
-      const t = params.ticketId ? await getTicket(params.ticketId) : undefined;
-      if (!t || t.status !== "valid") {
-        setState("invalid");
+    load().catch(() => setState("invalid"));
+  }, [load]);
+
+  async function checkPaymentStatus() {
+    if (!payment) return;
+    setChecking(true);
+    setCheckMsg(null);
+    try {
+      const r = await fetch("/api/paystack/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reference: payment.reference }),
+      });
+      const j = (await r.json()) as { status: string };
+      if (j.status === "paid" || j.status === "already") {
+        await load(); // flips to valid → lobby UI
         return;
       }
-      const w = await getWebinar(t.webinarId);
-      if (!w) {
-        setState("invalid");
+      if (j.status === "failed") {
+        setCheckMsg("Payment was not completed. You can claim again from the webinar page — no money was taken.");
+        await load();
         return;
       }
-      setTicket(t);
-      setWebinar(w);
-      setState("ready");
-    })().catch(() => setState("invalid"));
-  }, [params.ticketId]);
+      setCheckMsg(
+        "Still awaiting confirmation. Bank transfers can take a few minutes after the transfer — check back shortly."
+      );
+    } catch {
+      setCheckMsg("Could not reach the server. Try again in a moment.");
+    } finally {
+      setChecking(false);
+    }
+  }
 
   if (state === "loading") {
     return <div className="mx-auto max-w-2xl px-4 py-24 text-center text-slate-500">Loading ticket…</div>;
@@ -39,7 +78,7 @@ export default function TicketPage() {
       <div className="mx-auto max-w-2xl px-4 py-24 text-center">
         <h1 className="text-2xl font-bold text-white">Ticket not found</h1>
         <p className="mt-2 text-slate-400">
-          This ticket link is invalid or has been refunded. Check the link in your confirmation email.
+          This ticket link is invalid, refunded, or has been removed. Check the link in your confirmation email.
         </p>
         <Link href="/" className="mt-6 inline-block text-indigo-400 hover:underline">
           ← Back home
@@ -50,19 +89,19 @@ export default function TicketPage() {
 
   const startsAt = new Date(webinar.startsAt).getTime();
   const now = Date.now();
-  const lobbyOpensAt = startsAt - 15 * 60_000; // lobby opens 15 min before
+  const lobbyOpensAt = startsAt - 15 * 60_000;
   const endsAt = startsAt + webinar.durationMin * 60_000;
   const inLobby = now >= lobbyOpensAt && now <= endsAt;
   const isPast = now > endsAt;
-
   const ticketType = webinar.ticketTypes.find((t) => t.id === ticket.ticketTypeId);
+  const isPending = ticket.status === "pending";
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-10">
       {/* Ticket card */}
-      <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
-        <div className="border-b border-dashed border-slate-700 bg-slate-900 p-6">
-          <div className="flex items-start justify-between">
+      <div className={`overflow-hidden rounded-2xl border bg-slate-900 ${isPending ? "border-amber-500/40" : "border-slate-800"}`}>
+        <div className="border-b border-dashed border-slate-700 p-6">
+          <div className="flex items-start justify-between gap-4">
             <div>
               <p className="text-xs uppercase tracking-widest text-slate-500">Admit one</p>
               <h1 className="mt-1 text-xl font-bold text-white">{webinar.title}</h1>
@@ -80,56 +119,95 @@ export default function TicketPage() {
         <div className="flex items-center justify-between bg-slate-950 px-6 py-4">
           <div>
             <p className="text-xs uppercase tracking-widest text-slate-500">Access code</p>
-            <p className="mt-1 font-mono text-2xl font-bold tracking-[0.3em] text-indigo-400">{ticket.code}</p>
+            <p className={`mt-1 font-mono text-2xl font-bold tracking-[0.3em] ${isPending ? "text-slate-600" : "text-indigo-400"}`}>
+              {isPending ? "······" : ticket.code}
+            </p>
           </div>
-          <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-sm text-emerald-400">
-            ✓ Valid
-          </span>
+          {isPending ? (
+            <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-sm text-amber-400">
+              ⏳ Awaiting payment
+            </span>
+          ) : (
+            <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-sm text-emerald-400">
+              ✓ Valid
+            </span>
+          )}
         </div>
       </div>
 
-      {/* Lobby / stream area */}
-      <div className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
-        <h2 className="mb-4 font-semibold text-white">
-          {isPast ? "Replay" : inLobby ? "You're in the lobby" : "Waiting room"}
-        </h2>
-
-        {isPast ? (
-          <div className="rounded-lg border border-slate-800 bg-slate-950 p-8 text-center">
-            <p className="text-4xl">📼</p>
-            <p className="mt-3 font-medium text-white">Replay available for 90 days</p>
-            <p className="mt-1 text-sm text-slate-500">
-              Phase 2 wires the YouTube VOD here automatically after the stream ends.
-            </p>
+      {/* Pending payment panel */}
+      {isPending && (
+        <div className="mt-6 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-6">
+          <h2 className="font-semibold text-amber-400">Payment pending</h2>
+          <p className="mt-2 text-sm text-slate-300">
+            {payment
+              ? `We're waiting for ${formatKobo(payment.amountKobo)} to clear (reference ${payment.reference}).`
+              : "We're waiting for your payment to clear."}{" "}
+            If you paid by card or USSD, confirmation is usually instant. Bank transfers can take a few minutes.
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button
+              onClick={checkPaymentStatus}
+              disabled={checking}
+              className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-500 disabled:opacity-50"
+            >
+              {checking ? "Checking…" : "Check payment status"}
+            </button>
+            <Link href={`/w/${webinar.slug}`} className="text-sm text-indigo-400 hover:underline">
+              Back to webinar page
+            </Link>
           </div>
-        ) : inLobby ? (
-          <div>
-            <div className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-400">
-              <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
-              </span>
-              Lobby is open — the stream will appear here when the host starts it.
+          {checkMsg && <p className="mt-3 text-sm text-amber-300">{checkMsg}</p>}
+          <p className="mt-3 text-xs text-slate-500">
+            Your access code is issued automatically once payment is confirmed.
+          </p>
+        </div>
+      )}
+
+      {/* Lobby / stream area — only for valid tickets */}
+      {!isPending && (
+        <div className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+          <h2 className="mb-4 font-semibold text-white">
+            {isPast ? "Replay" : inLobby ? "You're in the lobby" : "Waiting room"}
+          </h2>
+
+          {isPast ? (
+            <div className="rounded-lg border border-slate-800 bg-slate-950 p-8 text-center">
+              <p className="text-4xl">📼</p>
+              <p className="mt-3 font-medium text-white">Replay available for 90 days</p>
+              <p className="mt-1 text-sm text-slate-500">
+                Phase 2c wires the YouTube VOD here automatically after the stream ends.
+              </p>
             </div>
-            {/* Phase 2: private YouTube embed gated by short-lived JWT appears here */}
-            <div className="grid aspect-video place-items-center rounded-lg border border-slate-800 bg-slate-950 text-slate-600">
-              <div className="text-center">
-                <p className="text-3xl">🎥</p>
-                <p className="mt-2 text-sm">Stream embed placeholder (YouTube Live, Phase 2)</p>
+          ) : inLobby ? (
+            <div>
+              <div className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-400">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                </span>
+                Lobby is open — the stream will appear here when the host starts it.
+              </div>
+              {/* Phase 2c: private YouTube embed gated by short-lived JWT appears here */}
+              <div className="grid aspect-video place-items-center rounded-lg border border-slate-800 bg-slate-950 text-slate-600">
+                <div className="text-center">
+                  <p className="text-3xl">🎥</p>
+                  <p className="mt-2 text-sm">Stream embed placeholder (YouTube Live, Phase 2c)</p>
+                </div>
               </div>
             </div>
-          </div>
-        ) : (
-          <div className="rounded-lg border border-slate-800 bg-slate-950 p-8 text-center">
-            <p className="text-4xl">🕐</p>
-            <p className="mt-3 font-medium text-white">The lobby opens 15 minutes before the start</p>
-            <p className="mt-1 text-sm text-slate-500">
-              Lobby opens at {new Date(lobbyOpensAt).toLocaleTimeString()} — you&apos;ll also get an email
-              reminder 1 hour before (Phase 2, via Resend cron).
-            </p>
-          </div>
-        )}
-      </div>
+          ) : (
+            <div className="rounded-lg border border-slate-800 bg-slate-950 p-8 text-center">
+              <p className="text-4xl">🕐</p>
+              <p className="mt-3 font-medium text-white">The lobby opens 15 minutes before the start</p>
+              <p className="mt-1 text-sm text-slate-500">
+                Lobby opens at {new Date(lobbyOpensAt).toLocaleTimeString()} — you&apos;ll also get an email
+                reminder 1 hour before (Phase 2c, via Resend cron).
+              </p>
+            </div>
+          )}
+        </div>
+      )}
 
       <p className="mt-6 text-center text-xs text-slate-600">
         This is your personal ticket link — treat it like a password. In production it is emailed to you and

@@ -4,7 +4,18 @@
 
 import { supabase } from "./supabase";
 import { uidSafe } from "./ids";
-import type { Organization, Speaker, Ticket, TicketType, User, Webinar } from "./types";
+import type {
+  Organization,
+  Payment,
+  PaymentChannel,
+  PaymentStatus,
+  Speaker,
+  Ticket,
+  TicketPaymentInfo,
+  TicketType,
+  User,
+  Webinar,
+} from "./types";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (s: string) => UUID_RE.test(s);
@@ -60,6 +71,35 @@ function mapTicket(r: any): Ticket {
     code: r.code,
     claimedAt: r.claimed_at,
     status: r.status,
+  };
+}
+
+function mapPayment(r: any): Payment {
+  return {
+    id: r.id,
+    reference: r.reference,
+    paystackId: r.paystack_id ?? null,
+    webinarId: r.webinar_id,
+    ticketTypeId: r.ticket_type_id,
+    ticketId: r.ticket_id ?? null,
+    buyerName: r.buyer_name,
+    buyerEmail: r.buyer_email,
+    amountKobo: Number(r.amount_kobo),
+    currency: r.currency,
+    channel: (r.channel ?? null) as PaymentChannel | null,
+    status: r.status as PaymentStatus,
+    paidAt: r.paid_at ?? null,
+    createdAt: r.created_at,
+  };
+}
+
+function mapTicketPaymentInfo(r: any): TicketPaymentInfo {
+  return {
+    reference: r.reference,
+    status: r.status as PaymentStatus,
+    amountKobo: Number(r.amount_kobo),
+    channel: (r.channel ?? null) as PaymentChannel | null,
+    paidAt: r.paid_at ?? null,
   };
 }
 
@@ -352,6 +392,59 @@ export async function currentUser(): Promise<User | null> {
   const u = data.session?.user;
   if (!u) return null;
   return fetchProfile(u.id, u.email ?? "");
+}
+
+// ---- Payments (Paystack, NGN) ----
+
+const INIT_ERRORS: Record<string, string> = {
+  SOLD_OUT: "This ticket type is sold out.",
+  DUPLICATE_EMAIL: "This email already has a ticket for this webinar.",
+  WEBINAR_UNAVAILABLE: "This webinar isn't accepting tickets.",
+  TICKET_TYPE_NOT_FOUND: "That ticket type no longer exists.",
+  TICKET_IS_FREE: "This ticket is free — use the free claim form instead.",
+};
+
+export async function initializeTicketPayment(input: {
+  webinarId: string;
+  ticketTypeId: string;
+  buyerName: string;
+  buyerEmail: string;
+}): Promise<
+  | { ok: true; data: { reference: string; amountKobo: number; ticketId: string } }
+  | { ok: false; error: string }
+> {
+  const { data, error } = await supabase.rpc("initialize_ticket_payment", {
+    p_webinar_id: input.webinarId,
+    p_ticket_type_id: input.ticketTypeId,
+    p_name: input.buyerName,
+    p_email: input.buyerEmail,
+  });
+  if (error) {
+    const code = error.message.replace(/"/g, "").trim();
+    return { ok: false, error: INIT_ERRORS[code] ?? error.message };
+  }
+  return {
+    ok: true,
+    data: {
+      reference: data.reference,
+      amountKobo: Number(data.amount_kobo),
+      ticketId: data.ticket_id,
+    },
+  };
+}
+
+export async function getPaymentForTicket(ticketId: string): Promise<TicketPaymentInfo | null> {
+  const { data, error } = await supabase.rpc("get_payment_for_ticket", { p_ticket_id: ticketId });
+  if (error || !data || data.length === 0) return null;
+  return mapTicketPaymentInfo(data[0]);
+}
+
+export async function listPayments(webinarId?: string): Promise<Payment[]> {
+  let q = supabase.from("payments").select("*").order("created_at", { ascending: false });
+  if (webinarId) q = q.eq("webinar_id", webinarId);
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(mapPayment);
 }
 
 // ---- Org helper ----

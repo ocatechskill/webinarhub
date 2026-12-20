@@ -4,9 +4,28 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
-import { deleteWebinar, getWebinar, listTickets, publishWebinar, unpublishWebinar } from "@/lib/store";
-import type { Ticket, Webinar } from "@/lib/types";
+import { supabase } from "@/lib/supabase";
+import {
+  deleteWebinar,
+  getWebinar,
+  listPayments,
+  listTickets,
+  publishWebinar,
+  unpublishWebinar,
+} from "@/lib/store";
+import { formatKobo, formatNaira } from "@/lib/format";
+import type { Payment, Ticket, Webinar } from "@/lib/types";
 import StatusBadge from "@/components/StatusBadge";
+
+const channelLabels: Record<string, string> = {
+  card: "Card",
+  bank: "Bank transfer",
+  ussd: "USSD",
+  apple_pay: "Apple Pay",
+  google_pay: "Google Pay",
+  mobile_money: "Mobile money",
+  unknown: "—",
+};
 
 export default function WebinarDetailPage() {
   const { user, ready } = useAuth();
@@ -14,15 +33,21 @@ export default function WebinarDetailPage() {
   const router = useRouter();
   const [webinar, setWebinar] = useState<Webinar | null>(null);
   const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refundingId, setRefundingId] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     if (!params.id) return;
     try {
       const w = await getWebinar(params.id);
       setWebinar(w ?? null);
-      if (w) setTickets(await listTickets(w.id));
+      if (w) {
+        const [ts, ps] = await Promise.all([listTickets(w.id), listPayments(w.id)]);
+        setTickets(ts);
+        setPayments(ps);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load webinar.");
     } finally {
@@ -55,10 +80,35 @@ export default function WebinarDetailPage() {
     );
   }
 
-  const revenue = tickets.reduce((sum, t) => {
-    const tt = webinar.ticketTypes.find((x) => x.id === t.ticketTypeId);
-    return sum + (tt?.price ?? 0);
-  }, 0);
+  const paidPayments = payments.filter((p) => p.status === "paid");
+  const pendingPayments = payments.filter((p) => p.status === "pending");
+  const revenueKobo = paidPayments.reduce((sum, p) => sum + p.amountKobo, 0);
+  const paymentByTicket = new Map(payments.filter((p) => p.ticketId).map((p) => [p.ticketId!, p]));
+
+  async function handleRefund(payment: Payment) {
+    if (!confirm(`Refund ${formatKobo(payment.amountKobo)} to ${payment.buyerEmail}? This cannot be undone.`)) return;
+    setRefundingId(payment.id);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const r = await fetch("/api/paystack/refund", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session?.access_token}`,
+        },
+        body: JSON.stringify({ paymentId: payment.id }),
+      });
+      const j = (await r.json()) as { ok: boolean; error?: string };
+      if (!j.ok) {
+        alert(j.error ?? "Refund failed.");
+      }
+      await reload();
+    } catch {
+      alert("Refund request failed. Try again.");
+    } finally {
+      setRefundingId(null);
+    }
+  }
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-10">
@@ -116,14 +166,18 @@ export default function WebinarDetailPage() {
       </div>
 
       {/* Stats */}
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+      <div className="mb-6 grid gap-4 sm:grid-cols-4">
         <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
           <p className="text-sm text-slate-400">Tickets issued</p>
-          <p className="mt-1 text-2xl font-bold text-white">{tickets.length}</p>
+          <p className="mt-1 text-2xl font-bold text-white">{tickets.filter((t) => t.status !== "refunded").length}</p>
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
-          <p className="text-sm text-slate-400">Revenue (demo)</p>
-          <p className="mt-1 text-2xl font-bold text-white">${revenue.toFixed(2)}</p>
+          <p className="text-sm text-slate-400">Revenue (paid)</p>
+          <p className="mt-1 text-2xl font-bold text-emerald-400">{formatNaira(revenueKobo / 100)}</p>
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
+          <p className="text-sm text-slate-400">Pending payments</p>
+          <p className="mt-1 text-2xl font-bold text-amber-400">{pendingPayments.length}</p>
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-900 p-4">
           <p className="text-sm text-slate-400">Speakers</p>
@@ -139,14 +193,14 @@ export default function WebinarDetailPage() {
             <div key={tt.id} className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950 px-4 py-3 text-sm">
               <span className="text-white">{tt.name}</span>
               <span className="text-slate-400">
-                {tt.price === 0 ? "Free" : `$${tt.price}`} · {tt.sold}/{tt.capacity} sold
+                {tt.price === 0 ? "Free" : formatNaira(tt.price)} · {tt.sold}/{tt.capacity} sold
               </span>
             </div>
           ))}
         </div>
       </section>
 
-      {/* Issued tickets */}
+      {/* Issued tickets + payments */}
       <section className="mb-6 rounded-xl border border-slate-800 bg-slate-900 p-6">
         <h2 className="mb-4 font-semibold text-white">Issued tickets ({tickets.length})</h2>
         {tickets.length === 0 ? (
@@ -154,30 +208,82 @@ export default function WebinarDetailPage() {
             None yet. Share the public page to let people claim tickets.
           </p>
         ) : (
-          <table className="w-full text-sm">
-            <thead className="text-left text-slate-500">
-              <tr>
-                <th className="pb-2 font-medium">Code</th>
-                <th className="pb-2 font-medium">Buyer</th>
-                <th className="pb-2 font-medium">Email</th>
-                <th className="pb-2 font-medium" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800">
-              {tickets.map((t) => (
-                <tr key={t.id}>
-                  <td className="py-2 font-mono text-indigo-400">{t.code}</td>
-                  <td className="py-2 text-white">{t.buyerName}</td>
-                  <td className="py-2 text-slate-400">{t.buyerEmail}</td>
-                  <td className="py-2 text-right">
-                    <Link href={`/t/${t.id}`} className="text-indigo-400 hover:underline">
-                      View ticket →
-                    </Link>
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-left text-slate-500">
+                <tr>
+                  <th className="pb-2 font-medium">Code</th>
+                  <th className="pb-2 font-medium">Buyer</th>
+                  <th className="pb-2 font-medium">Ticket</th>
+                  <th className="pb-2 font-medium">Payment</th>
+                  <th className="pb-2 font-medium" />
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                {tickets.map((t) => {
+                  const p = paymentByTicket.get(t.id);
+                  return (
+                    <tr key={t.id}>
+                      <td className="py-2 font-mono text-indigo-400">
+                        {t.status === "pending" ? "······" : t.code}
+                      </td>
+                      <td className="py-2">
+                        <span className="text-white">{t.buyerName}</span>
+                        <br />
+                        <span className="text-xs text-slate-500">{t.buyerEmail}</span>
+                      </td>
+                      <td className="py-2">
+                        {t.status === "pending" ? (
+                          <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs text-amber-400">
+                            ⏳ Pending
+                          </span>
+                        ) : t.status === "refunded" ? (
+                          <span className="rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 text-xs text-slate-400">
+                            ↩️ Refunded
+                          </span>
+                        ) : (
+                          <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-400">
+                            ✓ Valid
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 text-slate-400">
+                        {p ? (
+                          p.status === "paid" ? (
+                            <span>
+                              {formatKobo(p.amountKobo)} · {channelLabels[p.channel ?? "unknown"]}
+                            </span>
+                          ) : p.status === "pending" ? (
+                            <span className="text-amber-400">
+                              {formatKobo(p.amountKobo)} pending
+                            </span>
+                          ) : (
+                            <span className="capitalize text-slate-500">{p.status}</span>
+                          )
+                        ) : (
+                          <span className="text-slate-600">Free</span>
+                        )}
+                      </td>
+                      <td className="py-2 text-right whitespace-nowrap">
+                        {p?.status === "paid" && (
+                          <button
+                            onClick={() => handleRefund(p)}
+                            disabled={refundingId === p.id}
+                            className="mr-3 text-rose-400 hover:underline disabled:opacity-50"
+                          >
+                            {refundingId === p.id ? "Refunding…" : "Refund"}
+                          </button>
+                        )}
+                        <Link href={`/t/${t.id}`} className="text-indigo-400 hover:underline">
+                          View →
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
 
@@ -185,7 +291,8 @@ export default function WebinarDetailPage() {
       <section className="rounded-xl border border-rose-500/20 bg-rose-500/5 p-6">
         <h2 className="mb-2 font-semibold text-rose-400">Danger zone</h2>
         <p className="mb-3 text-sm text-slate-400">
-          Deleting a webinar also removes its speakers, ticket types and issued tickets. This cannot be undone.
+          Deleting a webinar also removes its speakers, ticket types, tickets and payment records. Refunds
+          should be issued before deleting. This cannot be undone.
         </p>
         <button
           onClick={async () => {

@@ -102,14 +102,19 @@ begin
     raise exception 'DUPLICATE_EMAIL';
   end if;
 
-  if exists (
-    select 1 from public.payments
-     where webinar_id = p_webinar_id
-       and lower(buyer_email) = lower(p_email)
-       and status = 'pending'
-  ) then
-    raise exception 'PENDING_PAYMENT_EXISTS';  -- finish or abandon the open checkout first
-  end if;
+  -- Release any previous unfinished checkout for this email so the buyer can retry
+  update public.payments
+     set status = 'abandoned'
+   where webinar_id = p_webinar_id
+     and lower(buyer_email) = lower(p_email)
+     and status = 'pending';
+
+  delete from public.tickets t
+   where t.status = 'pending'
+     and exists (
+       select 1 from public.payments p
+        where p.ticket_id = t.id and p.status = 'abandoned'
+     );
 
   v_ref := 'WBH-' || upper(substr(replace(md5(random()::text), '-', ''), 1, 10));
 
@@ -154,4 +159,46 @@ as $$
   select reference, status, amount_kobo, channel, ticket_id, paid_at
   from public.payments
   where reference = p_reference;
+$$;
+
+-- ============ RPC: payment attached to a ticket ============
+create or replace function public.get_payment_for_ticket(p_ticket_id uuid)
+returns table (
+  reference text,
+  status text,
+  amount_kobo bigint,
+  channel text,
+  paid_at timestamptz
+)
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select reference, status, amount_kobo, channel, paid_at
+  from public.payments
+  where ticket_id = p_ticket_id;
+$$;
+
+-- ============ Replace get_ticket: pending tickets are visible to their holder
+-- (the ticket link itself is the secret; full JWT gating lands in Phase 4) ============
+create or replace function public.get_ticket(p_ticket_id uuid)
+returns table (
+  id uuid,
+  webinar_id uuid,
+  ticket_type_id uuid,
+  buyer_name text,
+  buyer_email text,
+  code text,
+  status text,
+  claimed_at timestamptz
+)
+language sql
+security definer
+set search_path = public
+stable
+as $$
+  select id, webinar_id, ticket_type_id, buyer_name, buyer_email, code, status, claimed_at
+  from public.tickets
+  where id = p_ticket_id and status in ('valid', 'pending');
 $$;

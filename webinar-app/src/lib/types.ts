@@ -55,7 +55,42 @@ export interface Ticket {
   buyerEmail: string;
   code: string; // short access code shown in UI
   claimedAt: string; // ISO datetime
-  status: "valid" | "used" | "refunded";
+  status: "valid" | "pending" | "used" | "refunded";
+}
+
+export type PaymentStatus = "pending" | "paid" | "failed" | "refunded" | "abandoned";
+export type PaymentChannel =
+  | "card"
+  | "bank"
+  | "ussd"
+  | "apple_pay"
+  | "google_pay"
+  | "mobile_money"
+  | "unknown";
+
+export interface Payment {
+  id: string;
+  reference: string; // WBH-XXXXXXXXXX — our join key with Paystack
+  paystackId: number | null;
+  webinarId: string;
+  ticketTypeId: string;
+  ticketId: string | null;
+  buyerName: string;
+  buyerEmail: string;
+  amountKobo: number; // ₦ × 100
+  currency: string; // always 'NGN' for now
+  channel: PaymentChannel | null;
+  status: PaymentStatus;
+  paidAt: string | null;
+  createdAt: string;
+}
+
+export interface TicketPaymentInfo {
+  reference: string;
+  status: PaymentStatus;
+  amountKobo: number;
+  channel: PaymentChannel | null;
+  paidAt: string | null;
 }
 
 export interface EmailEvent {

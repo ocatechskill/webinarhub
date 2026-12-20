@@ -144,8 +144,8 @@ export default function WebinarForm({ initial, onSubmit, submitLabel }: Props) {
                 <input value={tt.name} onChange={(e) => updateTicketType(tt.id, { name: e.target.value })} className={inputCls} />
               </div>
               <div>
-                <label className="mb-1 block text-xs text-slate-500">Price ($)</label>
-                <input type="number" min={0} step="0.01" value={tt.price} onChange={(e) => updateTicketType(tt.id, { price: Number(e.target.value) })} className={inputCls} />
+                <label className="mb-1 block text-xs text-slate-500">Price (₦)</label>
+                <input type="number" min={0} step="1" value={tt.price} onChange={(e) => updateTicketType(tt.id, { price: Number(e.target.value) })} className={inputCls} />
               </div>
               <div>
                 <label className="mb-1 block text-xs text-slate-500">Capacity</label>
@@ -158,7 +158,9 @@ export default function WebinarForm({ initial, onSubmit, submitLabel }: Props) {
           ))}
         </div>
         <p className="mt-3 text-xs text-slate-500">
-          Price $0 = free ticket claimed instantly. Paid types route through Lemon Squeezy checkout in Phase 2.
+          Price ₦0 = free ticket claimed instantly. Paid types go through Paystack checkout (card, bank
+          transfer, USSD, Apple/Google Pay). Paystack fee (1.5% + ₦100, capped ₦2,000) is deducted at
+          settlement — prices are in Naira.
         </p>
       </section>
 

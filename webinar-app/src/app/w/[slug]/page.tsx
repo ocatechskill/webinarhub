@@ -3,10 +3,30 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { claimTicket, getWebinarBySlug } from "@/lib/store";
+import { claimTicket, getWebinarBySlug, initializeTicketPayment } from "@/lib/store";
+import { formatNaira } from "@/lib/format";
 import type { Webinar } from "@/lib/types";
 import Countdown from "@/components/Countdown";
 import StatusBadge from "@/components/StatusBadge";
+
+declare global {
+  interface Window {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    PaystackPop?: any;
+  }
+}
+
+function loadPaystackScript(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (window.PaystackPop) return resolve();
+    const s = document.createElement("script");
+    s.src = "https://js.paystack.co/v1/inline.js";
+    s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error("Failed to load Paystack checkout script."));
+    document.head.appendChild(s);
+  });
+}
 
 export default function PublicWebinarPage() {
   const params = useParams<{ slug: string }>();
@@ -18,8 +38,10 @@ export default function PublicWebinarPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const [formInfo, setFormInfo] = useState<string | null>(null);
   const [claimedTicketId, setClaimedTicketId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -51,15 +73,108 @@ export default function PublicWebinarPage() {
   }
 
   const isPast = new Date(webinar.startsAt).getTime() < Date.now() - webinar.durationMin * 60_000;
+  const selectedType = webinar.ticketTypes.find((t) => t.id === selectedTt);
+  const isPaid = (selectedType?.price ?? 0) > 0;
+  const paystackKey = process.env.NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY ?? "";
+  const paystackConfigured = paystackKey.startsWith("pk_") && !paystackKey.includes("REPLACE");
+
+  async function startPaidCheckout() {
+    if (!webinar || !selectedType) return;
+    setFormError(null);
+    setFormInfo(null);
+    setSubmitting(true);
+    try {
+      const res = await initializeTicketPayment({
+        webinarId: webinar.id,
+        ticketTypeId: selectedType.id,
+        buyerName: name.trim(),
+        buyerEmail: email.trim(),
+      });
+      if (!res.ok) {
+        setFormError(res.error);
+        return;
+      }
+      if (!paystackConfigured) {
+        setFormError(
+          "Payments aren't configured yet (NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY missing in .env.local). Free tickets still work."
+        );
+        return;
+      }
+      await loadPaystackScript();
+      setSubmitting(false);
+
+      const handler = window.PaystackPop!.setup({
+        key: paystackKey,
+        email: email.trim(),
+        amount: res.data.amountKobo, // Paystack expects kobo
+        currency: "NGN",
+        ref: res.data.reference,
+        metadata: {
+          custom_fields: [
+            { display_name: "Webinar", variable_name: "webinar", value: webinar.title },
+            { display_name: "Ticket type", variable_name: "ticket_type", value: selectedType.name },
+            { display_name: "Buyer", variable_name: "buyer", value: name.trim() },
+          ],
+        },
+        callback: async (psRes: { reference: string }) => {
+          setConfirming(true);
+          try {
+            const r = await fetch("/api/paystack/verify", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ reference: psRes.reference }),
+            });
+            const j = (await r.json()) as { status: string; ticketId?: string };
+            setConfirming(false);
+            if (j.status === "paid" || j.status === "already") {
+              setClaimedTicketId(j.ticketId ?? null);
+              return;
+            }
+            if (j.status === "not_paid_yet") {
+              setFormInfo(
+                "Payment is still being confirmed (this is normal for bank transfers). Open your ticket page in a few minutes and tap “Check payment status”."
+              );
+              if (j.ticketId) setClaimedTicketId(j.ticketId);
+              return;
+            }
+            setFormError(
+              "We couldn't confirm the payment. If your card was debited, don't worry — it will be reconciled automatically. Contact support with your email if this persists."
+            );
+          } catch {
+            setConfirming(false);
+            setFormError("Network error while confirming your payment. Check your ticket page in a few minutes.");
+          }
+        },
+        onClose: () => {
+          setConfirming(false);
+          setFormInfo(
+            "Checkout closed. If you completed a bank transfer, confirmation can take a few minutes — check your ticket page."
+          );
+        },
+      });
+      handler.openIframe();
+    } catch (e) {
+      setSubmitting(false);
+      setFormError(e instanceof Error ? e.message : "Checkout failed to start. Please retry.");
+    }
+  }
 
   async function submitClaim(e: React.FormEvent) {
     e.preventDefault();
-    if (!webinar) return;
+    if (!webinar || !selectedType) return;
     setFormError(null);
+    setFormInfo(null);
+
+    if (selectedType.price > 0) {
+      await startPaidCheckout();
+      return;
+    }
+
+    // Free ticket — instant claim, no payment
     setSubmitting(true);
     const res = await claimTicket({
       webinarId: webinar.id,
-      ticketTypeId: selectedTt,
+      ticketTypeId: selectedType.id,
       buyerName: name.trim(),
       buyerEmail: email.trim(),
     });
@@ -68,7 +183,7 @@ export default function PublicWebinarPage() {
       setFormError(res.error);
       return;
     }
-    // Phase 2b: an email via Resend carries this link. For now we navigate directly.
+    // Phase 2c: a Resend email carries this link. For now we navigate directly.
     setClaimedTicketId(res.ticket.id);
   }
 
@@ -88,7 +203,7 @@ export default function PublicWebinarPage() {
             Your ticket for <strong>{webinar.title}</strong> is confirmed.
           </p>
           <p className="mt-1 text-sm text-slate-500">
-            In production this link would also be emailed to you (Resend → confirmation email, Phase 2).
+            In production this link would also be emailed to you (Resend → confirmation email, Phase 2c).
           </p>
           <Link
             href={`/t/${claimedTicketId}`}
@@ -186,7 +301,7 @@ export default function PublicWebinarPage() {
                             {tt.name}
                           </span>
                           <span className={soldOut ? "text-rose-500" : "text-slate-400"}>
-                            {soldOut ? "Sold out" : tt.price === 0 ? "Free" : `$${tt.price}`}
+                            {soldOut ? "Sold out" : tt.price === 0 ? "Free" : formatNaira(tt.price)}
                           </span>
                         </label>
                       );
@@ -206,19 +321,43 @@ export default function PublicWebinarPage() {
                     {formError}
                   </p>
                 )}
+                {formInfo && (
+                  <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-400">
+                    {formInfo}
+                  </p>
+                )}
                 <button
                   type="submit"
-                  disabled={submitting || !selectedTt}
+                  disabled={submitting || confirming || !selectedTt}
                   className="w-full rounded-lg bg-indigo-600 py-2.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
                 >
-                  {submitting ? "Claiming…" : "Claim free ticket"}
+                  {confirming
+                    ? "Confirming your payment…"
+                    : submitting
+                      ? "Please wait…"
+                      : isPaid && selectedType
+                        ? `Pay ${formatNaira(selectedType.price)}`
+                        : "Claim free ticket"}
                 </button>
                 <p className="text-center text-xs text-slate-600">
-                  Paid ticket types route through Lemon Squeezy checkout in Phase 2.
+                  {isPaid
+                    ? "Secured by Paystack — card, bank transfer, USSD, Apple/Google Pay. Prices in NGN."
+                    : "Free tickets are issued instantly."}
                 </p>
               </form>
             )}
           </aside>
+        </div>
+      )}
+
+      {/* Payment confirming overlay */}
+      {confirming && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/80 backdrop-blur-sm">
+          <div className="rounded-2xl border border-slate-700 bg-slate-900 p-8 text-center">
+            <div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-indigo-500 border-t-transparent" />
+            <p className="font-medium text-white">Confirming your payment…</p>
+            <p className="mt-1 text-sm text-slate-400">Verifying with Paystack — this takes a few seconds.</p>
+          </div>
         </div>
       )}
     </div>
