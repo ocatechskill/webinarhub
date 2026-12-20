@@ -78,6 +78,8 @@ function mapTicket(r: any): Ticket {
     code: r.code,
     claimedAt: r.claimed_at,
     status: r.status,
+    attendedAt: r.attended_at ?? null,
+    attendedSource: r.attended_source ?? null,
   };
 }
 
@@ -165,6 +167,7 @@ export async function createWebinar(input: {
   speakers: Speaker[];
   ticketTypes: TicketType[];
   youtubeVideoId?: string | null;
+  coverImage?: string | null;
 }): Promise<Webinar> {
   // Enforce the monthly publishing cap before creating anything
   const monthStart = new Date();
@@ -195,6 +198,7 @@ export async function createWebinar(input: {
       duration_min: input.durationMin,
       status: "draft",
       youtube_video_id: input.youtubeVideoId ?? null,
+      cover_image: input.coverImage ?? null,
     })
     .select("*")
     .single();
@@ -237,6 +241,7 @@ export async function updateWebinar(
     speakers: Speaker[];
     ticketTypes: TicketType[];
     youtubeVideoId: string | null;
+    coverImage: string | null;
   }>
 ): Promise<Webinar | undefined> {
   const webinarPatch: Record<string, unknown> = {};
@@ -245,6 +250,7 @@ export async function updateWebinar(
   if (patch.startsAt !== undefined) webinarPatch.starts_at = patch.startsAt;
   if (patch.durationMin !== undefined) webinarPatch.duration_min = patch.durationMin;
   if (patch.youtubeVideoId !== undefined) webinarPatch.youtube_video_id = patch.youtubeVideoId;
+  if (patch.coverImage !== undefined) webinarPatch.cover_image = patch.coverImage;
 
   const { error } = await supabase.from("webinars").update(webinarPatch).eq("id", id);
   if (error) throw new Error(error.message);

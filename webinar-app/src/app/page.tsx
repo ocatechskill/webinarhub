@@ -1,8 +1,10 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { listWebinars } from "@/lib/store";
+import { formatNaira } from "@/lib/format";
 import type { Webinar } from "@/lib/types";
 import StatusBadge from "@/components/StatusBadge";
 
@@ -110,8 +112,18 @@ export default function Home() {
                 <Link
                   key={w.id}
                   href={`/w/${w.slug}`}
-                  className="group rounded-xl border border-slate-800 bg-slate-900 p-5 transition hover:border-indigo-500/50"
+                  className="group overflow-hidden rounded-xl border border-slate-800 bg-slate-900 transition hover:border-indigo-500/50"
                 >
+                  {w.coverImage && (
+                    <Image
+                      src={w.coverImage}
+                      alt=""
+                      width={400}
+                      height={160}
+                      className="h-28 w-full object-cover"
+                    />
+                  )}
+                  <div className="p-5">
                   <div className="mb-3 flex items-center justify-between">
                     <StatusBadge status={w.status} />
                     <span className="text-xs text-slate-500">{formatWhen(w.startsAt)}</span>
@@ -123,8 +135,9 @@ export default function Home() {
                       {w.speakers.length} speaker{w.speakers.length === 1 ? "" : "s"}
                     </span>
                     <span className="font-medium text-indigo-400">
-                      {cheapest === 0 ? "Free" : `From $${cheapest}`}
+                      {cheapest === 0 ? "Free" : `From ${formatNaira(cheapest)}`}
                     </span>
+                  </div>
                   </div>
                 </Link>
               );

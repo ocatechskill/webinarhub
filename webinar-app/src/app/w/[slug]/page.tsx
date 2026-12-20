@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -270,6 +271,18 @@ export default function PublicWebinarPage() {
         <div className="grid gap-8 lg:grid-cols-[1fr_340px]">
           {/* Left: details */}
           <div>
+            {webinar.coverImage && (
+              <div className="mb-6 overflow-hidden rounded-2xl border border-slate-800">
+                <Image
+                  src={webinar.coverImage}
+                  alt={webinar.title}
+                  width={960}
+                  height={400}
+                  className="h-44 w-full object-cover sm:h-60"
+                  priority
+                />
+              </div>
+            )}
             <div className="mb-4 flex items-center gap-3">
               <StatusBadge status={webinar.status} />
               {isPast && <span className="text-sm text-slate-500">Replay available for 90 days</span>}

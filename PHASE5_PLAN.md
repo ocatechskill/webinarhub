@@ -67,13 +67,13 @@ writes to `payouts` happen server-side (service role) only.
 
 ---
 
-## 5B — Attendee Experience
+## 5B — Attendee Experience ✅ BUILT (migration `0006_covers_attendance.sql`)
 
-| Feature | Approach | Notes |
+| Feature | Approach (as built) | Notes |
 |---|---|---|
-| **Cover images** | Supabase Storage bucket `covers` (5GB free — no Cloudflare needed) + upload in webinar form + `next/image` on public/landing pages | Replaces the deferred R2 idea; one less account |
-| **Attendance certificates** | Lobby join ping (`/api/attendance/join` when ticket page opens during lobby window → `attendance_events` table) → organizer bulk-"mark attended" override → client-side PDF via `@react-pdf/renderer` (free, in-browser) | Certificate = name, webinar, date, duration, ticket code |
-| **Replay VOD swap** | Organizer pastes the VOD link into the existing YouTube field after stream ends — replay embed already reads it | Zero new schema; just documented workflow |
+| **Cover images** | Supabase Storage bucket `covers` (public read, authenticated upload, owner delete) + upload in webinar form (≤2MB validation, preview, remove) + `next/image` on public page & landing cards | Replaces the deferred R2 idea; one less account |
+| **Attendance certificates** | `attended_at`/`attended_source` columns on tickets + `mark_attendance` RPC (organizer path: anytime; attendee path: anonymous, valid ticket, lobby→end window, idempotent) + auto-ping from ticket page during lobby (sessionStorage-guarded) + organizer "Mark" buttons + client-side PDF via `@react-pdf/renderer` (lazy-loaded A4 landscape certificate) | Certificate = name, webinar, date, duration, ticket code |
+| **Replay VOD swap** | Organizer pastes the VOD link into the existing YouTube field after stream ends — replay embed already reads it | Zero new schema; documented workflow |
 
 ---
 

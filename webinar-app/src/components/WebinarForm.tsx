@@ -3,11 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { parseYouTubeId } from "@/lib/youtube";
+import { uploadCover } from "@/lib/storage";
 import type { Speaker, TicketType, Webinar } from "@/lib/types";
 import { uidSafe } from "@/lib/ids";
 
 interface Props {
   initial?: Webinar;
+  orgId?: string;
   onSubmit: (input: {
     title: string;
     description: string;
@@ -16,11 +18,12 @@ interface Props {
     speakers: Speaker[];
     ticketTypes: TicketType[];
     youtubeVideoId: string | null;
-  }) => void;
+    coverImage: string | null;
+  }) => void | Promise<void>;
   submitLabel: string;
 }
 
-export default function WebinarForm({ initial, onSubmit, submitLabel }: Props) {
+export default function WebinarForm({ initial, orgId, onSubmit, submitLabel }: Props) {
   const router = useRouter();
   const [title, setTitle] = useState(initial?.title ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
@@ -37,6 +40,9 @@ export default function WebinarForm({ initial, onSubmit, submitLabel }: Props) {
   const [youtubeUrl, setYoutubeUrl] = useState(
     initial?.youtubeVideoId ? `https://youtu.be/${initial.youtubeVideoId}` : ""
   );
+  const [coverFile, setCoverFile] = useState<File | null>(null);
+  const [coverPreview, setCoverPreview] = useState<string | null>(initial?.coverImage ?? null);
+  const [coverError, setCoverError] = useState<string | null>(null);
 
   function addSpeaker() {
     setSpeakers((s) => [...s, { id: uidSafe(), name: "", title: "", bio: "" }]);
@@ -61,7 +67,25 @@ export default function WebinarForm({ initial, onSubmit, submitLabel }: Props) {
     setTicketTypes((t) => t.filter((tt) => tt.id !== id));
   }
 
-  function submit(e: React.FormEvent) {
+  function pickCover(file: File | null) {
+    setCoverError(null);
+    if (!file) {
+      setCoverFile(null);
+      return;
+    }
+    if (!file.type.startsWith("image/")) {
+      setCoverError("Cover must be an image (PNG/JPG/WebP).");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setCoverError(`Cover must be under 2MB (got ${(file.size / 1024 / 1024).toFixed(1)}MB).`);
+      return;
+    }
+    setCoverFile(file);
+    setCoverPreview(URL.createObjectURL(file));
+  }
+
+  async function submit(e: React.FormEvent) {
     e.preventDefault();
     let youtubeVideoId: string | null = null;
     if (youtubeUrl.trim()) {
@@ -71,7 +95,23 @@ export default function WebinarForm({ initial, onSubmit, submitLabel }: Props) {
         return;
       }
     }
-    onSubmit({
+
+    // Upload a new cover if one was picked (storage bucket: covers)
+    let coverImage: string | null = initial?.coverImage ?? null;
+    if (coverFile) {
+      if (!orgId) {
+        alert("Cover upload needs an organization — try again in a moment.");
+        return;
+      }
+      try {
+        coverImage = await uploadCover(orgId, coverFile);
+      } catch (err) {
+        alert(err instanceof Error ? err.message : "Cover upload failed.");
+        return;
+      }
+    }
+
+    await onSubmit({
       title: title.trim(),
       description: description.trim(),
       startsAt: new Date(startsAt).toISOString(),
@@ -79,6 +119,7 @@ export default function WebinarForm({ initial, onSubmit, submitLabel }: Props) {
       speakers: speakers.filter((s) => s.name.trim()),
       ticketTypes,
       youtubeVideoId,
+      coverImage,
     });
   }
 
@@ -108,6 +149,48 @@ export default function WebinarForm({ initial, onSubmit, submitLabel }: Props) {
               <label className="mb-1 block text-sm text-slate-300">Duration (minutes)</label>
               <input required type="number" min={15} max={720} value={durationMin} onChange={(e) => setDurationMin(Number(e.target.value))} className={inputCls} />
             </div>
+          </div>
+
+          {/* Cover image */}
+          <div>
+            <label className="mb-1 block text-sm text-slate-300">Cover image (optional)</label>
+            <div className="flex flex-wrap items-center gap-4">
+              {coverPreview ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={coverPreview}
+                  alt="Cover preview"
+                  className="h-24 w-44 rounded-lg border border-slate-700 object-cover"
+                />
+              ) : (
+                <div className="grid h-24 w-44 place-items-center rounded-lg border border-dashed border-slate-700 text-xs text-slate-600">
+                  No cover
+                </div>
+              )}
+              <div className="space-y-2">
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => pickCover(e.target.files?.[0] ?? null)}
+                  className="block text-sm text-slate-400 file:mr-3 file:rounded-md file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-sm file:text-slate-200 hover:file:bg-slate-700"
+                />
+                {coverPreview && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCoverFile(null);
+                      setCoverPreview(null);
+                      setCoverError(null);
+                    }}
+                    className="block text-xs text-rose-400 hover:underline"
+                  >
+                    Remove cover
+                  </button>
+                )}
+                <p className="text-xs text-slate-600">PNG/JPG/WebP up to 2MB · shown on the public page and landing cards.</p>
+              </div>
+            </div>
+            {coverError && <p className="mt-2 text-sm text-rose-400">{coverError}</p>}
           </div>
         </div>
       </section>

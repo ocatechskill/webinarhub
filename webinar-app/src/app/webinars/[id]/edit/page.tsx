@@ -50,6 +50,7 @@ export default function EditWebinarPage() {
       <h1 className="mb-6 text-3xl font-bold text-white">Edit webinar</h1>
       <WebinarForm
         initial={webinar}
+        orgId={webinar.orgId}
         submitLabel="Save changes"
         onSubmit={async (input) => {
           await updateWebinar(webinar.id, input);

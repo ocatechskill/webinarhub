@@ -72,6 +72,8 @@ export interface Ticket {
   code: string; // short access code shown in UI
   claimedAt: string; // ISO datetime
   status: "valid" | "pending" | "used" | "refunded";
+  attendedAt: string | null;
+  attendedSource: "attendee" | "organizer" | null;
 }
 
 export type PaymentStatus = "pending" | "paid" | "failed" | "refunded" | "abandoned";

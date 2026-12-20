@@ -125,6 +125,15 @@ export default function WebinarDetailPage() {
   const revenueKobo = paidPayments.reduce((sum, p) => sum + p.amountKobo, 0);
   const paymentByTicket = new Map(payments.filter((p) => p.ticketId).map((p) => [p.ticketId!, p]));
 
+  async function markAttended(ticketId: string) {
+    const { error } = await supabase.rpc("mark_attendance", { p_ticket_id: ticketId });
+    if (error) {
+      alert(error.message);
+      return;
+    }
+    await reload();
+  }
+
   async function handleRefund(payment: Payment) {
     if (!confirm(`Refund ${formatKobo(payment.amountKobo)} to ${payment.buyerEmail}? This cannot be undone.`)) return;
     setRefundingId(payment.id);
@@ -273,7 +282,12 @@ export default function WebinarDetailPage() {
 
       {/* Issued tickets + payments */}
       <section className="mb-6 rounded-xl border border-slate-800 bg-slate-900 p-6">
-        <h2 className="mb-4 font-semibold text-white">Issued tickets ({tickets.length})</h2>
+        <h2 className="mb-4 font-semibold text-white">
+          Issued tickets ({tickets.length})
+          <span className="ml-2 text-sm font-normal text-emerald-400">
+            · {tickets.filter((t) => t.attendedAt).length} attended
+          </span>
+        </h2>
         {tickets.length === 0 ? (
           <p className="text-sm text-slate-500">
             None yet. Share the public page to let people claim tickets.
@@ -287,6 +301,7 @@ export default function WebinarDetailPage() {
                   <th className="pb-2 font-medium">Buyer</th>
                   <th className="pb-2 font-medium">Ticket</th>
                   <th className="pb-2 font-medium">Payment</th>
+                  <th className="pb-2 font-medium">Attended</th>
                   <th className="pb-2 font-medium" />
                 </tr>
               </thead>
@@ -333,6 +348,22 @@ export default function WebinarDetailPage() {
                           )
                         ) : (
                           <span className="text-slate-600">Free</span>
+                        )}
+                      </td>
+                      <td className="py-2">
+                        {t.attendedAt ? (
+                          <span className="text-xs text-emerald-400" title={t.attendedSource ?? ""}>
+                            ✓ {new Date(t.attendedAt).toLocaleDateString()}
+                          </span>
+                        ) : t.status === "valid" ? (
+                          <button
+                            onClick={() => markAttended(t.id)}
+                            className="text-xs text-indigo-400 hover:underline"
+                          >
+                            Mark
+                          </button>
+                        ) : (
+                          <span className="text-xs text-slate-600">—</span>
                         )}
                       </td>
                       <td className="py-2 text-right whitespace-nowrap">

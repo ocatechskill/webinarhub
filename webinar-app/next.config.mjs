@@ -29,6 +29,12 @@ const securityHeaders = [
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  images: {
+    remotePatterns: [
+      // Supabase Storage cover images
+      { protocol: "https", hostname: "*.supabase.co" },
+    ],
+  },
   async headers() {
     return [
       {

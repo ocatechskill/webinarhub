@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { getPaymentForTicket, getTicket, getWebinar } from "@/lib/store";
+import { supabase } from "@/lib/supabase";
 import { formatKobo } from "@/lib/format";
 import { youtubeEmbedUrl } from "@/lib/youtube";
 import LobbyCount from "@/components/LobbyCount";
@@ -17,6 +18,27 @@ export default function TicketPage() {
   const [state, setState] = useState<"loading" | "invalid" | "ready">("loading");
   const [checking, setChecking] = useState(false);
   const [checkMsg, setCheckMsg] = useState<string | null>(null);
+  const [certBusy, setCertBusy] = useState(false);
+
+  // Re-render every 60s so time-window states (lobby opens, stream ends)
+  // flip without a manual refresh.
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 60_000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Time-window states (null-safe; recomputed on every render/tick).
+  // Status-aware: cron flips published→live→ended automatically, organizers
+  // can override by hand; the time logic remains the fallback.
+  const now = Date.now();
+  const startsAt = webinar ? new Date(webinar.startsAt).getTime() : 0;
+  const lobbyOpensAt = startsAt - 15 * 60_000;
+  const endsAt = webinar ? startsAt + webinar.durationMin * 60_000 : 0;
+  const isEnded = !!webinar && (webinar.status === "ended" || now > endsAt);
+  const isLiveNow = !!webinar && webinar.status === "live" && !isEnded;
+  const inLobby = !!webinar && !isEnded && !isLiveNow && now >= lobbyOpensAt && now <= endsAt;
+  const showStream = inLobby || isLiveNow;
 
   const load = useCallback(async () => {
     const t = params.ticketId ? await getTicket(params.ticketId) : undefined;
@@ -40,6 +62,49 @@ export default function TicketPage() {
   useEffect(() => {
     load().catch(() => setState("invalid"));
   }, [load]);
+
+  // Attendance auto-ping: while the lobby/stream window is open, mark this
+  // ticket attended once per browser session (RPC enforces the window).
+  useEffect(() => {
+    if (!ticket || ticket.status !== "valid" || !webinar) return;
+    if (ticket.attendedAt) return;
+    if (!showStream) return;
+    const key = `attend-ping:${ticket.id}`;
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, "1");
+    (async () => {
+      try {
+        await supabase.rpc("mark_attendance", { p_ticket_id: ticket.id });
+        await load();
+      } catch {
+        // attendance ping is best-effort; organizer can mark manually
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ticket?.id, ticket?.status, ticket?.attendedAt, webinar?.id, showStream]);
+
+  async function downloadCertificate() {
+    if (!webinar || !ticket) return;
+    setCertBusy(true);
+    try {
+      const { downloadCertificate: gen } = await import("@/components/Certificate");
+      await gen({
+        attendeeName: ticket.buyerName,
+        webinarTitle: webinar.title,
+        dateLabel: new Date(webinar.startsAt).toLocaleDateString("en-NG", {
+          year: "numeric",
+          month: "long",
+          day: "numeric",
+        }),
+        durationMin: webinar.durationMin,
+        ticketCode: ticket.code,
+      });
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Certificate generation failed.");
+    } finally {
+      setCertBusy(false);
+    }
+  }
 
   async function checkPaymentStatus() {
     if (!payment) return;
@@ -89,16 +154,6 @@ export default function TicketPage() {
     );
   }
 
-  const startsAt = new Date(webinar.startsAt).getTime();
-  const now = Date.now();
-  const lobbyOpensAt = startsAt - 15 * 60_000;
-  const endsAt = startsAt + webinar.durationMin * 60_000;
-  // Status-aware (cron flips published→live→ended automatically; organizers can
-  // also override by hand). Time-window logic remains the fallback.
-  const isEnded = webinar.status === "ended" || now > endsAt;
-  const isLiveNow = webinar.status === "live" && !isEnded;
-  const inLobby = !isEnded && !isLiveNow && now >= lobbyOpensAt && now <= endsAt;
-  const showStream = isLiveNow || inLobby;
   const ticketType = webinar.ticketTypes.find((t) => t.id === ticket.ticketTypeId);
   const isPending = ticket.status === "pending";
 
@@ -250,7 +305,23 @@ export default function TicketPage() {
               <p className="mt-3 font-medium text-white">The lobby opens 15 minutes before the start</p>
               <p className="mt-1 text-sm text-slate-500">
                 Lobby opens at {new Date(lobbyOpensAt).toLocaleTimeString()} — you&apos;ll also get an email
-                reminder 1 hour before (Phase 2c, via Resend cron).
+                reminder 1 hour before (via the reminders cron).
+              </p>
+            </div>
+          )}
+
+          {ticket.attendedAt && (
+            <div className="mt-5 flex flex-col items-center gap-1 border-t border-slate-800 pt-4">
+              <button
+                onClick={downloadCertificate}
+                disabled={certBusy}
+                className="rounded-lg border border-indigo-500/40 px-5 py-2.5 text-sm font-medium text-indigo-300 hover:bg-indigo-500/10 disabled:opacity-50"
+              >
+                {certBusy ? "Generating PDF…" : "⬇ Download attendance certificate (PDF)"}
+              </button>
+              <p className="text-xs text-slate-600">
+                Marked attended {new Date(ticket.attendedAt).toLocaleString()}
+                {ticket.attendedSource === "organizer" ? " (by organizer)" : ""}
               </p>
             </div>
           )}
