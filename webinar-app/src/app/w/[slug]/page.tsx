@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { claimTicket, getWebinarBySlug, initializeTicketPayment } from "@/lib/store";
+import { claimTicket, getWebinarBySlug, initializeTicketPayment, recordWebinarView } from "@/lib/store";
+import { supabase } from "@/lib/supabase";
 import { formatNaira } from "@/lib/format";
 import type { Webinar } from "@/lib/types";
 import Countdown from "@/components/Countdown";
@@ -62,11 +63,50 @@ export default function PublicWebinarPage() {
         setWebinar(w);
         const firstAvailable = w.ticketTypes.find((t) => t.sold < t.capacity);
         setSelectedTt(firstAvailable?.id ?? w.ticketTypes[0]?.id ?? "");
+        // Count this view once per browser session (analytics must never block UI)
+        if (!sessionStorage.getItem(`viewed:${w.id}`)) {
+          sessionStorage.setItem(`viewed:${w.id}`, "1");
+          recordWebinarView(w.id);
+        }
       } else {
         setNotFound(true);
       }
     })().catch(() => setNotFound(true));
   }, [params.slug]);
+
+  // Realtime: live "spots left" / instant sold-out as tickets are claimed elsewhere
+  useEffect(() => {
+    if (!webinar) return;
+    const id = webinar.id;
+    const ch = supabase
+      .channel(`public:${id}:tickets`)
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "ticket_types",
+          filter: `webinar_id=eq.${id}`,
+        },
+        (payload) => {
+          const updated = payload.new as { id: string; sold: number };
+          setWebinar((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ticketTypes: prev.ticketTypes.map((tt) =>
+                    tt.id === updated.id ? { ...tt, sold: updated.sold } : tt
+                  ),
+                }
+              : prev
+          );
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(ch);
+    };
+  }, [webinar?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (notFound) {
     return (
@@ -287,6 +327,19 @@ export default function PublicWebinarPage() {
               </p>
             ) : (
               <form onSubmit={submitClaim} className="space-y-4">
+                {selectedType && selectedType.sold < selectedType.capacity && (
+                  <p
+                    className={`rounded-lg px-3 py-2 text-sm ${
+                      selectedType.capacity - selectedType.sold <= 25
+                        ? "border border-orange-500/30 bg-orange-500/10 text-orange-400"
+                        : "border border-slate-700 bg-slate-950 text-slate-400"
+                    }`}
+                  >
+                    {selectedType.capacity - selectedType.sold <= 25 ? "🔥 " : ""}
+                    {selectedType.capacity - selectedType.sold} spot
+                    {selectedType.capacity - selectedType.sold === 1 ? "" : "s"} left for {selectedType.name}
+                  </p>
+                )}
                 <div>
                   <label className="mb-2 block text-sm text-slate-300">Ticket type</label>
                   <div className="space-y-2">

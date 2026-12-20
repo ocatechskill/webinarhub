@@ -15,6 +15,7 @@ import type {
   TicketType,
   User,
   Webinar,
+  WebinarAnalyticsData,
 } from "./types";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -50,6 +51,7 @@ function mapWebinar(r: any): Webinar {
     ticketTypes: [],
     coverImage: r.cover_image ?? null,
     youtubeVideoId: r.youtube_video_id ?? null,
+    viewCount: r.view_count ?? 0,
   };
 }
 
@@ -449,6 +451,23 @@ export async function listPayments(webinarId?: string): Promise<Payment[]> {
   const { data, error } = await q;
   if (error) throw new Error(error.message);
   return (data ?? []).map(mapPayment);
+}
+
+// ---- Analytics (Phase 3A) ----
+
+/** Fire-and-forget page-view counter. Never throws. */
+export async function recordWebinarView(webinarId: string): Promise<void> {
+  try {
+    await supabase.rpc("record_webinar_view", { p_webinar_id: webinarId });
+  } catch {
+    // analytics must never break the page
+  }
+}
+
+export async function getWebinarAnalytics(webinarId: string): Promise<WebinarAnalyticsData | null> {
+  const { data, error } = await supabase.rpc("get_webinar_analytics", { p_webinar_id: webinarId });
+  if (error || !data) return null;
+  return data as WebinarAnalyticsData;
 }
 
 // ---- Org helper ----

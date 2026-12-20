@@ -105,6 +105,7 @@ export default function Dashboard() {
                 <th className="px-4 py-3 font-medium">Status</th>
                 <th className="px-4 py-3 font-medium">Starts</th>
                 <th className="px-4 py-3 font-medium">Tickets sold</th>
+                <th className="px-4 py-3 font-medium">Views</th>
                 <th className="px-4 py-3" />
               </tr>
             </thead>
@@ -123,6 +124,7 @@ export default function Dashboard() {
                     </td>
                     <td className="px-4 py-3 text-slate-400">{formatWhen(w.startsAt)}</td>
                     <td className="px-4 py-3 text-slate-300">{sold}</td>
+                    <td className="px-4 py-3 text-slate-400">{w.viewCount}</td>
                     <td className="px-4 py-3 text-right">
                       <Link href={`/webinars/${w.id}/edit`} className="text-indigo-400 hover:underline">
                         Edit

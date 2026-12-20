@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
@@ -16,6 +17,17 @@ import {
 import { formatKobo, formatNaira } from "@/lib/format";
 import type { Payment, Ticket, Webinar } from "@/lib/types";
 import StatusBadge from "@/components/StatusBadge";
+import LobbyCount from "@/components/LobbyCount";
+
+// Lazy-load Chart.js so it never bloats the ticket-facing pages
+const WebinarAnalytics = dynamic(() => import("@/components/WebinarAnalytics"), {
+  ssr: false,
+  loading: () => (
+    <section className="mb-6 rounded-xl border border-slate-800 bg-slate-900 p-6">
+      <p className="text-sm text-slate-500">Loading analytics…</p>
+    </section>
+  ),
+});
 
 const channelLabels: Record<string, string> = {
   card: "Card",
@@ -37,6 +49,7 @@ export default function WebinarDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refundingId, setRefundingId] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     if (!params.id) return;
@@ -62,6 +75,32 @@ export default function WebinarDetailPage() {
   useEffect(() => {
     reload();
   }, [reload]);
+
+  // Realtime: new-ticket feed (owner sees INSERTs via RLS) → toast + refresh
+  useEffect(() => {
+    if (!webinar) return;
+    const id = webinar.id;
+    const ch = supabase
+      .channel(`owner:${id}:tickets`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "tickets",
+          filter: `webinar_id=eq.${id}`,
+        },
+        () => {
+          setToast("🎟️ New ticket issued!");
+          reload();
+          setTimeout(() => setToast(null), 4000);
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(ch);
+    };
+  }, [webinar?.id, reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!ready || !user) return null;
 
@@ -112,14 +151,26 @@ export default function WebinarDetailPage() {
 
   return (
     <div className="mx-auto max-w-3xl px-4 py-10">
+      {/* Realtime toast */}
+      {toast && (
+        <div className="fixed bottom-6 right-6 z-50 rounded-lg border border-indigo-500/40 bg-slate-900 px-4 py-3 text-sm text-indigo-300 shadow-xl">
+          {toast}
+        </div>
+      )}
+
       {/* Header */}
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
-          <div className="mb-2 flex items-center gap-3">
+          <div className="mb-2 flex flex-wrap items-center gap-3">
             <StatusBadge status={webinar.status} />
             <span className="text-sm text-slate-500">
               {new Date(webinar.startsAt).toLocaleString()}
             </span>
+            <LobbyCount
+              webinarId={webinar.id}
+              startsAt={webinar.startsAt}
+              durationMin={webinar.durationMin}
+            />
           </div>
           <h1 className="text-3xl font-bold text-white">{webinar.title}</h1>
         </div>
@@ -184,6 +235,9 @@ export default function WebinarDetailPage() {
           <p className="mt-1 text-2xl font-bold text-white">{webinar.speakers.length}</p>
         </div>
       </div>
+
+      {/* Analytics (Phase 3A) */}
+      <WebinarAnalytics webinarId={webinar.id} />
 
       {/* Ticket types */}
       <section className="mb-6 rounded-xl border border-slate-800 bg-slate-900 p-6">

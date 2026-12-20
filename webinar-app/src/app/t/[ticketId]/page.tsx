@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getPaymentForTicket, getTicket, getWebinar } from "@/lib/store";
 import { formatKobo } from "@/lib/format";
 import { youtubeEmbedUrl } from "@/lib/youtube";
+import LobbyCount from "@/components/LobbyCount";
 import type { Ticket, TicketPaymentInfo, Webinar } from "@/lib/types";
 
 export default function TicketPage() {
@@ -182,12 +183,20 @@ export default function TicketPage() {
             </div>
           ) : inLobby ? (
             <div>
-              <div className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-400">
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-400">
+                <span className="flex items-center gap-2">
+                  <span className="relative flex h-2 w-2">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                  </span>
+                  Lobby is open — the stream will appear here when the host starts it.
                 </span>
-                Lobby is open — the stream will appear here when the host starts it.
+                <LobbyCount
+                  webinarId={webinar.id}
+                  startsAt={webinar.startsAt}
+                  durationMin={webinar.durationMin}
+                  trackAs={ticket.buyerName}
+                />
               </div>
               {webinar.youtubeVideoId ? (
                 <div className="aspect-video overflow-hidden rounded-lg border border-slate-800 bg-slate-950">

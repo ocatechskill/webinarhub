@@ -45,6 +45,22 @@ export interface Webinar {
   ticketTypes: TicketType[];
   coverImage: string | null; // later: Cloudflare R2 URL
   youtubeVideoId: string | null; // set when stream starts (Phase 2)
+  viewCount: number;
+}
+
+export interface WebinarAnalyticsData {
+  views: number;
+  claims_by_day: { date: string; count: number }[];
+  revenue_by_day: { date: string; kobo: number }[];
+  tickets_by_type: { name: string; sold: number; capacity: number; price_kobo: number }[];
+  totals: {
+    tickets: number;
+    paid: number;
+    refunded: number;
+    pending: number;
+    revenue_kobo: number;
+    conversion_pct: number;
+  };
 }
 
 export interface Ticket {
