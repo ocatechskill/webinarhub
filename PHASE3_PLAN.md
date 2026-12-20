@@ -1,7 +1,7 @@
 # Phase 3 Plan — Realtime, Analytics & Lifecycle Automation
 
-> Status: **3A + 3B BUILT** (commit `1f7e77c`, awaiting SQL run 0004 + keys to test).
-> **3C (lifecycle cron + replay email) and 3D (Q&A stretch) NOT started.**
+> Status: **3A + 3B + 3C BUILT** (commits `1f7e77c` + next, awaiting SQL run 0004 + keys to test).
+> **3D (Q&A stretch) NOT started** — build-or-defer decision pending.
 > Depends on Phase 2 being tested with live keys.
 > Constraint carried over: $0 free-tier infrastructure only.
 
@@ -101,10 +101,10 @@ returns jsonb ...
 
 ---
 
-## 3C — Lifecycle Automation & Replay Email
+## 3C — Lifecycle Automation & Replay Email ✅ BUILT
 
-### Extend cron (`/api/cron/lifecycle`, or fold into reminders route)
-Runs every 15 min (same CRON_SECRET protection):
+### `/api/cron/lifecycle` (separate route, same CRON_SECRET protection)
+Runs every 15 min (vercel.json; GitHub-Actions fallback):
 
 | Condition | Action |
 |---|---|

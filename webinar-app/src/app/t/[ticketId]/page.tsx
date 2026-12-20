@@ -93,8 +93,12 @@ export default function TicketPage() {
   const now = Date.now();
   const lobbyOpensAt = startsAt - 15 * 60_000;
   const endsAt = startsAt + webinar.durationMin * 60_000;
-  const inLobby = now >= lobbyOpensAt && now <= endsAt;
-  const isPast = now > endsAt;
+  // Status-aware (cron flips published→live→ended automatically; organizers can
+  // also override by hand). Time-window logic remains the fallback.
+  const isEnded = webinar.status === "ended" || now > endsAt;
+  const isLiveNow = webinar.status === "live" && !isEnded;
+  const inLobby = !isEnded && !isLiveNow && now >= lobbyOpensAt && now <= endsAt;
+  const showStream = isLiveNow || inLobby;
   const ticketType = webinar.ticketTypes.find((t) => t.id === ticket.ticketTypeId);
   const isPending = ticket.status === "pending";
 
@@ -170,34 +174,57 @@ export default function TicketPage() {
       {!isPending && (
         <div className="mt-6 rounded-2xl border border-slate-800 bg-slate-900 p-6">
           <h2 className="mb-4 font-semibold text-white">
-            {isPast ? "Replay" : inLobby ? "You're in the lobby" : "Waiting room"}
+            {isEnded ? "Replay" : isLiveNow ? "Live now" : inLobby ? "You're in the lobby" : "Waiting room"}
           </h2>
 
-          {isPast ? (
-            <div className="rounded-lg border border-slate-800 bg-slate-950 p-8 text-center">
-              <p className="text-4xl">📼</p>
-              <p className="mt-3 font-medium text-white">Replay available for 90 days</p>
-              <p className="mt-1 text-sm text-slate-500">
-                Phase 2c wires the YouTube VOD here automatically after the stream ends.
+          {isEnded ? (
+            <div className="rounded-lg border border-slate-800 bg-slate-950 p-6">
+              <p className="mb-4 text-center font-medium text-white">
+                📼 Replay available for 90 days
               </p>
+              {webinar.youtubeVideoId ? (
+                <div className="aspect-video overflow-hidden rounded-lg border border-slate-800">
+                  <iframe
+                    src={youtubeEmbedUrl(webinar.youtubeVideoId, false)}
+                    title={`${webinar.title} replay`}
+                    className="h-full w-full"
+                    allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                  />
+                </div>
+              ) : (
+                <p className="text-center text-sm text-slate-500">
+                  The organizer hasn&apos;t linked a video for this session yet.
+                </p>
+              )}
             </div>
-          ) : inLobby ? (
+          ) : showStream ? (
             <div>
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-400">
-                <span className="flex items-center gap-2">
+              {isLiveNow ? (
+                <div className="mb-4 flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-400">
                   <span className="relative flex h-2 w-2">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-500" />
                   </span>
-                  Lobby is open — the stream will appear here when the host starts it.
-                </span>
-                <LobbyCount
-                  webinarId={webinar.id}
-                  startsAt={webinar.startsAt}
-                  durationMin={webinar.durationMin}
-                  trackAs={ticket.buyerName}
-                />
-              </div>
+                  🔴 Live now — enjoy the stream!
+                </div>
+              ) : (
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-400">
+                  <span className="flex items-center gap-2">
+                    <span className="relative flex h-2 w-2">
+                      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                      <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                    </span>
+                    Lobby is open — the stream will appear here when the host starts it.
+                  </span>
+                  <LobbyCount
+                    webinarId={webinar.id}
+                    startsAt={webinar.startsAt}
+                    durationMin={webinar.durationMin}
+                    trackAs={ticket.buyerName}
+                  />
+                </div>
+              )}
               {webinar.youtubeVideoId ? (
                 <div className="aspect-video overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
                   <iframe

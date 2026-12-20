@@ -12,10 +12,11 @@ import {
   listPayments,
   listTickets,
   publishWebinar,
+  setWebinarStatus,
   unpublishWebinar,
 } from "@/lib/store";
 import { formatKobo, formatNaira } from "@/lib/format";
-import type { Payment, Ticket, Webinar } from "@/lib/types";
+import type { Payment, Ticket, Webinar, WebinarStatus } from "@/lib/types";
 import StatusBadge from "@/components/StatusBadge";
 import LobbyCount from "@/components/LobbyCount";
 
@@ -163,6 +164,22 @@ export default function WebinarDetailPage() {
         <div>
           <div className="mb-2 flex flex-wrap items-center gap-3">
             <StatusBadge status={webinar.status} />
+            {/* Manual status override — the lifecycle cron advances published/live
+                automatically; anything set here by hand is left alone. */}
+            <select
+              value={webinar.status}
+              onChange={async (e) => {
+                await setWebinarStatus(webinar.id, e.target.value as WebinarStatus);
+                reload();
+              }}
+              title="Manual status override"
+              className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-300 outline-none focus:border-indigo-500"
+            >
+              <option value="draft">draft</option>
+              <option value="published">published</option>
+              <option value="live">live</option>
+              <option value="ended">ended</option>
+            </select>
             <span className="text-sm text-slate-500">
               {new Date(webinar.startsAt).toLocaleString()}
             </span>

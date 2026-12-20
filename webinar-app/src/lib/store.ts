@@ -16,6 +16,7 @@ import type {
   User,
   Webinar,
   WebinarAnalyticsData,
+  WebinarStatus,
 } from "./types";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -293,6 +294,13 @@ export async function unpublishWebinar(id: string): Promise<void> {
 
 export async function deleteWebinar(id: string): Promise<void> {
   const { error } = await supabase.from("webinars").delete().eq("id", id);
+  if (error) throw new Error(error.message);
+}
+
+/** Manual status override (organizer). The lifecycle cron never flips a
+ *  manually-set status back — it only advances published/live rows. */
+export async function setWebinarStatus(id: string, status: WebinarStatus): Promise<void> {
+  const { error } = await supabase.from("webinars").update({ status }).eq("id", id);
   if (error) throw new Error(error.message);
 }
 

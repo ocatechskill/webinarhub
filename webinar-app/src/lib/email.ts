@@ -108,6 +108,20 @@ export function confirmationEmail(opts: {
   );
 }
 
+export function replayEmail(opts: {
+  buyerName: string;
+  webinarTitle: string;
+  ticketId: string;
+}): string {
+  return shell(
+    `📼 Missed it? The replay is ready`,
+    `
+    <p style="color:#cbd5e1;font-size:14px;margin:0 0 12px;">Hi ${opts.buyerName}, <strong style="color:#f8fafc;">${opts.webinarTitle}</strong> has ended. The replay is available from your ticket page for the next <strong style="color:#f8fafc;">90 days</strong>.</p>
+    ${button(ticketLink(opts.ticketId), "Watch the replay →")}
+    <p style="color:#64748b;font-size:12px;margin:12px 0 0;">Your ticket link works the same as before — no new signup needed.</p>`
+  );
+}
+
 export function reminderEmail(opts: {
   buyerName: string;
   webinarTitle: string;
