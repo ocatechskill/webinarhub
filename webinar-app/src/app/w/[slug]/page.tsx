@@ -16,6 +16,18 @@ declare global {
   }
 }
 
+// Fire-and-forget: asks the server to email the confirmation (Resend).
+// Never blocks the UI; failures are logged, not shown (the ticket page works
+// without the email — the link is right here).
+function fireConfirmationEmail(ticketId: string | null) {
+  if (!ticketId) return;
+  fetch("/api/email/confirmation", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ticketId }),
+  }).catch(() => {});
+}
+
 function loadPaystackScript(): Promise<void> {
   return new Promise((resolve, reject) => {
     if (window.PaystackPop) return resolve();
@@ -127,6 +139,7 @@ export default function PublicWebinarPage() {
             const j = (await r.json()) as { status: string; ticketId?: string };
             setConfirming(false);
             if (j.status === "paid" || j.status === "already") {
+              fireConfirmationEmail(j.ticketId ?? null);
               setClaimedTicketId(j.ticketId ?? null);
               return;
             }
@@ -183,7 +196,7 @@ export default function PublicWebinarPage() {
       setFormError(res.error);
       return;
     }
-    // Phase 2c: a Resend email carries this link. For now we navigate directly.
+    fireConfirmationEmail(res.ticket.id);
     setClaimedTicketId(res.ticket.id);
   }
 
@@ -203,7 +216,8 @@ export default function PublicWebinarPage() {
             Your ticket for <strong>{webinar.title}</strong> is confirmed.
           </p>
           <p className="mt-1 text-sm text-slate-500">
-            In production this link would also be emailed to you (Resend → confirmation email, Phase 2c).
+            A confirmation email with this link is on its way (check spam in test mode). We&apos;ll also remind
+            you 1 hour before the start.
           </p>
           <Link
             href={`/t/${claimedTicketId}`}

@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { getPaymentForTicket, getTicket, getWebinar } from "@/lib/store";
 import { formatKobo } from "@/lib/format";
+import { youtubeEmbedUrl } from "@/lib/youtube";
 import type { Ticket, TicketPaymentInfo, Webinar } from "@/lib/types";
 
 export default function TicketPage() {
@@ -188,13 +189,24 @@ export default function TicketPage() {
                 </span>
                 Lobby is open — the stream will appear here when the host starts it.
               </div>
-              {/* Phase 2c: private YouTube embed gated by short-lived JWT appears here */}
-              <div className="grid aspect-video place-items-center rounded-lg border border-slate-800 bg-slate-950 text-slate-600">
-                <div className="text-center">
-                  <p className="text-3xl">🎥</p>
-                  <p className="mt-2 text-sm">Stream embed placeholder (YouTube Live, Phase 2c)</p>
+              {webinar.youtubeVideoId ? (
+                <div className="aspect-video overflow-hidden rounded-lg border border-slate-800 bg-slate-950">
+                  <iframe
+                    src={youtubeEmbedUrl(webinar.youtubeVideoId)}
+                    title={`${webinar.title} live stream`}
+                    className="h-full w-full"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                  />
                 </div>
-              </div>
+              ) : (
+                <div className="grid aspect-video place-items-center rounded-lg border border-slate-800 bg-slate-950 text-slate-600">
+                  <div className="text-center">
+                    <p className="text-3xl">🎥</p>
+                    <p className="mt-2 text-sm">No stream linked yet — the organizer adds the YouTube link in webinar settings.</p>
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div className="rounded-lg border border-slate-800 bg-slate-950 p-8 text-center">

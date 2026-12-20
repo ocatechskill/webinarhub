@@ -154,6 +154,7 @@ export async function createWebinar(input: {
   durationMin: number;
   speakers: Speaker[];
   ticketTypes: TicketType[];
+  youtubeVideoId?: string | null;
 }): Promise<Webinar> {
   const slug = slugify(input.title) + "-" + uidSafe().slice(0, 4);
   const { data: wb, error } = await supabase
@@ -166,6 +167,7 @@ export async function createWebinar(input: {
       starts_at: input.startsAt,
       duration_min: input.durationMin,
       status: "draft",
+      youtube_video_id: input.youtubeVideoId ?? null,
     })
     .select("*")
     .single();
@@ -207,6 +209,7 @@ export async function updateWebinar(
     durationMin: number;
     speakers: Speaker[];
     ticketTypes: TicketType[];
+    youtubeVideoId: string | null;
   }>
 ): Promise<Webinar | undefined> {
   const webinarPatch: Record<string, unknown> = {};
@@ -214,6 +217,7 @@ export async function updateWebinar(
   if (patch.description !== undefined) webinarPatch.description = patch.description;
   if (patch.startsAt !== undefined) webinarPatch.starts_at = patch.startsAt;
   if (patch.durationMin !== undefined) webinarPatch.duration_min = patch.durationMin;
+  if (patch.youtubeVideoId !== undefined) webinarPatch.youtube_video_id = patch.youtubeVideoId;
 
   const { error } = await supabase.from("webinars").update(webinarPatch).eq("id", id);
   if (error) throw new Error(error.message);
