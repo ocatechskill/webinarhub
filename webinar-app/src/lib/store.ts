@@ -1,141 +1,13 @@
-// Mock data layer backed by localStorage.
-// Phase 2 replaces every function here with Supabase queries — the UI does not change.
+// Data layer — Supabase-backed (Phase 2).
+// Replaces the Phase 1 localStorage mock. All functions are async; the UI
+// calls these same names, so page code stays nearly identical.
 
-import type {
-  Organization,
-  Speaker,
-  Ticket,
-  TicketType,
-  User,
-  Webinar,
-} from "./types";
+import { supabase } from "./supabase";
+import { uidSafe } from "./ids";
+import type { Organization, Speaker, Ticket, TicketType, User, Webinar } from "./types";
 
-const STORE_KEY = "webinar_store_v1";
-const SESSION_KEY = "webinar_session_v1";
-
-interface Store {
-  orgs: Organization[];
-  users: User[];
-  webinars: Webinar[];
-  tickets: Ticket[];
-}
-
-const uid = () => Math.random().toString(36).slice(2, 10);
-const code = () =>
-  Array.from({ length: 6 }, () =>
-    "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".charAt(Math.floor(Math.random() * 32))
-  ).join("");
-
-function daysFromNow(days: number, hour = 17): string {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  d.setHours(hour, 0, 0, 0);
-  return d.toISOString();
-}
-
-function seed(): Store {
-  const org: Organization = {
-    id: "org_demo",
-    name: "Chigozie Labs",
-    slug: "chigozie-labs",
-    ownerId: "user_demo",
-  };
-  const user: User = {
-    id: "user_demo",
-    name: "Demo Organizer",
-    email: "demo@webinar.app",
-    role: "organizer",
-  };
-  const tt = (name: string, price: number, capacity: number): TicketType => ({
-    id: uid(),
-    name,
-    price,
-    capacity,
-    sold: 0,
-  });
-  const webinar1: Webinar = {
-    id: "wb_demo1",
-    orgId: org.id,
-    title: "Building Free-Tier SaaS That Scales",
-    slug: "free-tier-saas",
-    description:
-      "A practical walkthrough of architecting and running a production SaaS entirely on free tiers — Supabase, Vercel, YouTube Live and more. Learn the limits, the failure modes, and the upgrade paths.",
-    startsAt: daysFromNow(3, 17),
-    durationMin: 90,
-    status: "published",
-    speakers: [
-      {
-        id: uid(),
-        name: "Chigozie Okafor",
-        title: "Founder, Chigozie Labs",
-        bio: "Builds products on $0 infrastructure budgets.",
-      },
-    ],
-    ticketTypes: [
-      { ...tt("General Admission", 0, 500), sold: 12 },
-      { ...tt("VIP Front Row", 19, 50), sold: 3 },
-    ],
-    coverImage: null,
-    youtubeVideoId: null,
-  };
-  const webinar2: Webinar = {
-    id: "wb_demo2",
-    orgId: org.id,
-    title: "Live Q&A: Ticketing Systems Deep Dive",
-    slug: "ticketing-deep-dive",
-    description:
-      "An interactive session covering payment webhooks, ticket gates, reconciliation crons and refund flows — with live Q&A.",
-    startsAt: daysFromNow(10, 14),
-    durationMin: 60,
-    status: "draft",
-    speakers: [],
-    ticketTypes: [{ ...tt("Free Entry", 0, 1000), sold: 0 }],
-    coverImage: null,
-    youtubeVideoId: null,
-  };
-  return { orgs: [org], users: [user], webinars: [webinar1, webinar2], tickets: [] };
-}
-
-export function loadStore(): Store {
-  if (typeof window === "undefined") return seed();
-  const raw = window.localStorage.getItem(STORE_KEY);
-  if (!raw) {
-    const s = seed();
-    window.localStorage.setItem(STORE_KEY, JSON.stringify(s));
-    return s;
-  }
-  try {
-    return JSON.parse(raw) as Store;
-  } catch {
-    const s = seed();
-    window.localStorage.setItem(STORE_KEY, JSON.stringify(s));
-    return s;
-  }
-}
-
-export function saveStore(s: Store) {
-  window.localStorage.setItem(STORE_KEY, JSON.stringify(s));
-}
-
-export function resetStore() {
-  window.localStorage.removeItem(STORE_KEY);
-  window.localStorage.removeItem(SESSION_KEY);
-}
-
-// ---- Webinars ----
-
-export function listWebinars(orgId?: string): Webinar[] {
-  const s = loadStore();
-  return orgId ? s.webinars.filter((w) => w.orgId === orgId) : s.webinars;
-}
-
-export function getWebinar(id: string): Webinar | undefined {
-  return loadStore().webinars.find((w) => w.id === id);
-}
-
-export function getWebinarBySlug(slug: string): Webinar | undefined {
-  return loadStore().webinars.find((w) => w.slug === slug);
-}
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (s: string) => UUID_RE.test(s);
 
 export function slugify(title: string): string {
   return title
@@ -145,7 +17,96 @@ export function slugify(title: string): string {
     .slice(0, 60);
 }
 
-export function createWebinar(input: {
+// ---- Row mappers (snake_case DB → camelCase app) ----
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+function mapOrg(r: any): Organization {
+  return { id: r.id, name: r.name, slug: r.slug, ownerId: r.owner_id };
+}
+
+function mapWebinar(r: any): Webinar {
+  return {
+    id: r.id,
+    orgId: r.org_id,
+    title: r.title,
+    slug: r.slug,
+    description: r.description,
+    startsAt: r.starts_at,
+    durationMin: r.duration_min,
+    status: r.status,
+    speakers: [],
+    ticketTypes: [],
+    coverImage: r.cover_image ?? null,
+    youtubeVideoId: r.youtube_video_id ?? null,
+  };
+}
+
+function mapSpeaker(r: any): Speaker {
+  return { id: r.id, name: r.name, title: r.title, bio: r.bio };
+}
+
+function mapTicketType(r: any): TicketType {
+  return { id: r.id, name: r.name, price: Number(r.price), capacity: r.capacity, sold: r.sold };
+}
+
+function mapTicket(r: any): Ticket {
+  return {
+    id: r.id,
+    webinarId: r.webinar_id,
+    ticketTypeId: r.ticket_type_id,
+    buyerName: r.buyer_name,
+    buyerEmail: r.buyer_email,
+    code: r.code,
+    claimedAt: r.claimed_at,
+    status: r.status,
+  };
+}
+
+async function attachChildren(webinars: Webinar[]): Promise<Webinar[]> {
+  if (webinars.length === 0) return webinars;
+  const ids = webinars.map((w) => w.id);
+  const [{ data: spk }, { data: tts }] = await Promise.all([
+    supabase.from("speakers").select("*").in("webinar_id", ids).order("position"),
+    supabase.from("ticket_types").select("*").in("webinar_id", ids),
+  ]);
+  const byWebinar = new Map<string, Webinar>(webinars.map((w) => [w.id, w]));
+  for (const s of spk ?? []) {
+    const w = byWebinar.get(s.webinar_id);
+    if (w) w.speakers.push(mapSpeaker(s));
+  }
+  for (const t of tts ?? []) {
+    const w = byWebinar.get(t.webinar_id);
+    if (w) w.ticketTypes.push(mapTicketType(t));
+  }
+  return webinars;
+}
+
+// ---- Webinars ----
+
+export async function listWebinars(orgId?: string): Promise<Webinar[]> {
+  let q = supabase.from("webinars").select("*").order("starts_at", { ascending: true });
+  if (orgId) q = q.eq("org_id", orgId);
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  return attachChildren((data ?? []).map(mapWebinar));
+}
+
+export async function getWebinar(id: string): Promise<Webinar | undefined> {
+  const { data, error } = await supabase.from("webinars").select("*").eq("id", id).maybeSingle();
+  if (error || !data) return undefined;
+  const [w] = await attachChildren([mapWebinar(data)]);
+  return w;
+}
+
+export async function getWebinarBySlug(slug: string): Promise<Webinar | undefined> {
+  const { data, error } = await supabase.from("webinars").select("*").eq("slug", slug).maybeSingle();
+  if (error || !data) return undefined;
+  const [w] = await attachChildren([mapWebinar(data)]);
+  return w;
+}
+
+export async function createWebinar(input: {
   orgId: string;
   title: string;
   description: string;
@@ -153,121 +114,267 @@ export function createWebinar(input: {
   durationMin: number;
   speakers: Speaker[];
   ticketTypes: TicketType[];
-}): Webinar {
-  const s = loadStore();
-  const webinar: Webinar = {
-    id: "wb_" + uid(),
-    orgId: input.orgId,
-    title: input.title,
-    slug: slugify(input.title) + "-" + uid().slice(0, 4),
-    description: input.description,
-    startsAt: input.startsAt,
-    durationMin: input.durationMin,
-    status: "draft",
-    speakers: input.speakers,
-    ticketTypes: input.ticketTypes,
-    coverImage: null,
-    youtubeVideoId: null,
-  };
-  s.webinars.push(webinar);
-  saveStore(s);
-  return webinar;
+}): Promise<Webinar> {
+  const slug = slugify(input.title) + "-" + uidSafe().slice(0, 4);
+  const { data: wb, error } = await supabase
+    .from("webinars")
+    .insert({
+      org_id: input.orgId,
+      title: input.title,
+      slug,
+      description: input.description,
+      starts_at: input.startsAt,
+      duration_min: input.durationMin,
+      status: "draft",
+    })
+    .select("*")
+    .single();
+  if (error || !wb) throw new Error(error?.message ?? "Failed to create webinar");
+
+  if (input.speakers.length > 0) {
+    const { error: e2 } = await supabase.from("speakers").insert(
+      input.speakers.map((s, i) => ({
+        webinar_id: wb.id,
+        name: s.name,
+        title: s.title,
+        bio: s.bio,
+        position: i,
+      }))
+    );
+    if (e2) throw new Error(e2.message);
+  }
+  if (input.ticketTypes.length > 0) {
+    const { error: e3 } = await supabase.from("ticket_types").insert(
+      input.ticketTypes.map((t) => ({
+        webinar_id: wb.id,
+        name: t.name,
+        price: t.price,
+        capacity: t.capacity,
+        sold: 0,
+      }))
+    );
+    if (e3) throw new Error(e3.message);
+  }
+  return (await getWebinar(wb.id))!;
 }
 
-export function updateWebinar(id: string, patch: Partial<Webinar>): Webinar | undefined {
-  const s = loadStore();
-  const w = s.webinars.find((x) => x.id === id);
-  if (!w) return undefined;
-  Object.assign(w, patch);
-  saveStore(s);
-  return w;
+export async function updateWebinar(
+  id: string,
+  patch: Partial<{
+    title: string;
+    description: string;
+    startsAt: string;
+    durationMin: number;
+    speakers: Speaker[];
+    ticketTypes: TicketType[];
+  }>
+): Promise<Webinar | undefined> {
+  const webinarPatch: Record<string, unknown> = {};
+  if (patch.title !== undefined) webinarPatch.title = patch.title;
+  if (patch.description !== undefined) webinarPatch.description = patch.description;
+  if (patch.startsAt !== undefined) webinarPatch.starts_at = patch.startsAt;
+  if (patch.durationMin !== undefined) webinarPatch.duration_min = patch.durationMin;
+
+  const { error } = await supabase.from("webinars").update(webinarPatch).eq("id", id);
+  if (error) throw new Error(error.message);
+
+  // Speakers: replace wholesale (no sales data attached)
+  if (patch.speakers !== undefined) {
+    const { error: e1 } = await supabase.from("speakers").delete().eq("webinar_id", id);
+    if (e1) throw new Error(e1.message);
+    if (patch.speakers.length > 0) {
+      const { error: e2 } = await supabase.from("speakers").insert(
+        patch.speakers.map((s, i) => ({
+          webinar_id: id,
+          name: s.name,
+          title: s.title,
+          bio: s.bio,
+          position: i,
+        }))
+      );
+      if (e2) throw new Error(e2.message);
+    }
+  }
+
+  // Ticket types: update existing (preserve sold), insert new, delete unused
+  if (patch.ticketTypes !== undefined) {
+    const { data: existing, error: e0 } = await supabase
+      .from("ticket_types")
+      .select("id, sold")
+      .eq("webinar_id", id);
+    if (e0) throw new Error(e0.message);
+
+    const keep: string[] = [];
+    for (const t of patch.ticketTypes) {
+      if (isUuid(t.id)) {
+        const { error: e1 } = await supabase
+          .from("ticket_types")
+          .update({ name: t.name, price: t.price, capacity: t.capacity })
+          .eq("id", t.id);
+        if (e1) throw new Error(e1.message);
+        keep.push(t.id);
+      } else {
+        const { error: e2 } = await supabase.from("ticket_types").insert({
+          webinar_id: id,
+          name: t.name,
+          price: t.price,
+          capacity: t.capacity,
+          sold: 0,
+        });
+        if (e2) throw new Error(e2.message);
+      }
+    }
+    for (const row of existing ?? []) {
+      if (!keep.includes(row.id) && row.sold === 0) {
+        const { error: e3 } = await supabase.from("ticket_types").delete().eq("id", row.id);
+        if (e3) throw new Error(e3.message);
+      }
+    }
+  }
+
+  return getWebinar(id);
 }
 
-export function publishWebinar(id: string): Webinar | undefined {
-  return updateWebinar(id, { status: "published" });
+export async function publishWebinar(id: string): Promise<void> {
+  const { error } = await supabase.from("webinars").update({ status: "published" }).eq("id", id);
+  if (error) throw new Error(error.message);
 }
 
-export function unpublishWebinar(id: string): Webinar | undefined {
-  return updateWebinar(id, { status: "draft" });
+export async function unpublishWebinar(id: string): Promise<void> {
+  const { error } = await supabase.from("webinars").update({ status: "draft" }).eq("id", id);
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteWebinar(id: string): Promise<void> {
+  const { error } = await supabase.from("webinars").delete().eq("id", id);
+  if (error) throw new Error(error.message);
 }
 
 // ---- Tickets ----
 
-export function listTickets(webinarId?: string): Ticket[] {
-  const s = loadStore();
-  return webinarId ? s.tickets.filter((t) => t.webinarId === webinarId) : s.tickets;
+export async function listTickets(webinarId?: string): Promise<Ticket[]> {
+  let q = supabase.from("tickets").select("*").order("claimed_at", { ascending: false });
+  if (webinarId) q = q.eq("webinar_id", webinarId);
+  const { data, error } = await q;
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(mapTicket);
 }
 
-export function getTicket(id: string): Ticket | undefined {
-  return loadStore().tickets.find((t) => t.id === id);
+export async function getTicket(id: string): Promise<Ticket | undefined> {
+  const { data, error } = await supabase.rpc("get_ticket", { p_ticket_id: id });
+  if (error || !data || data.length === 0) return undefined;
+  return mapTicket(data[0]);
 }
 
-export function claimTicket(input: {
+const CLAIM_ERRORS: Record<string, string> = {
+  SOLD_OUT: "This ticket type is sold out.",
+  DUPLICATE_EMAIL: "This email already has a ticket for this webinar.",
+  WEBINAR_UNAVAILABLE: "This webinar isn't accepting tickets.",
+  TICKET_TYPE_NOT_FOUND: "That ticket type no longer exists.",
+};
+
+export async function claimTicket(input: {
   webinarId: string;
   ticketTypeId: string;
   buyerName: string;
   buyerEmail: string;
-}): { ok: true; ticket: Ticket } | { ok: false; error: string } {
-  const s = loadStore();
-  const w = s.webinars.find((x) => x.id === input.webinarId);
-  if (!w) return { ok: false, error: "Webinar not found." };
-  const tt = w.ticketTypes.find((t) => t.id === input.ticketTypeId);
-  if (!tt) return { ok: false, error: "Ticket type not found." };
-  if (tt.sold >= tt.capacity) return { ok: false, error: "This ticket type is sold out." };
-  const duplicate = s.tickets.find(
-    (t) => t.webinarId === input.webinarId && t.buyerEmail.toLowerCase() === input.buyerEmail.toLowerCase()
-  );
-  if (duplicate) return { ok: false, error: "This email already has a ticket for this webinar." };
-  const ticket: Ticket = {
-    id: "tk_" + uid(),
-    webinarId: input.webinarId,
-    ticketTypeId: input.ticketTypeId,
-    buyerName: input.buyerName,
-    buyerEmail: input.buyerEmail,
-    code: code(),
-    claimedAt: new Date().toISOString(),
-    status: "valid",
-  };
-  tt.sold += 1;
-  s.tickets.push(ticket);
-  saveStore(s);
-  return { ok: true, ticket };
+}): Promise<{ ok: true; ticket: Ticket } | { ok: false; error: string }> {
+  const { data, error } = await supabase.rpc("claim_ticket", {
+    p_webinar_id: input.webinarId,
+    p_ticket_type_id: input.ticketTypeId,
+    p_name: input.buyerName,
+    p_email: input.buyerEmail,
+  });
+  if (error) {
+    const code = error.message.replace(/"/g, "").trim();
+    return { ok: false, error: CLAIM_ERRORS[code] ?? error.message };
+  }
+  return { ok: true, ticket: mapTicket(data) };
 }
 
-// ---- Auth (mock — Phase 2 swaps for Supabase Auth) ----
+// ---- Auth (Supabase Auth) ----
 
-export function registerUser(name: string, email: string): { ok: true; user: User } | { ok: false; error: string } {
-  const s = loadStore();
-  if (s.users.some((u) => u.email.toLowerCase() === email.toLowerCase()))
-    return { ok: false, error: "An account with this email already exists." };
-  const user: User = { id: "user_" + uid(), name, email, role: "organizer" };
-  s.users.push(user);
-  saveStore(s);
-  window.localStorage.setItem(SESSION_KEY, user.id);
-  return { ok: true, user };
+async function fetchProfile(userId: string, email: string): Promise<User> {
+  const { data } = await supabase.from("profiles").select("*").eq("id", userId).maybeSingle();
+  if (data) {
+    return {
+      id: data.id,
+      name: data.name || (email ? email.split("@")[0] : ""),
+      email: data.email || email,
+      role: data.role,
+    };
+  }
+  return { id: userId, name: email.split("@")[0], email, role: "organizer" };
 }
 
-export function loginUser(email: string): { ok: true; user: User } | { ok: false; error: string } {
-  const s = loadStore();
-  const user = s.users.find((u) => u.email.toLowerCase() === email.toLowerCase());
-  if (!user) return { ok: false, error: "No account found with this email. Try registering instead." };
-  window.localStorage.setItem(SESSION_KEY, user.id);
-  return { ok: true, user };
+export async function registerUser(
+  name: string,
+  email: string,
+  password: string
+): Promise<
+  | { ok: true; user: User | null; needsConfirmation?: boolean }
+  | { ok: false; error: string }
+> {
+  const { data, error } = await supabase.auth.signUp({
+    email,
+    password,
+    options: { data: { name } },
+  });
+  if (error) return { ok: false, error: error.message };
+  if (!data.session) {
+    // Email confirmation is enabled on the project
+    return { ok: true, user: null, needsConfirmation: true };
+  }
+  return { ok: true, user: await fetchProfile(data.user!.id, email) };
 }
 
-export function currentUser(): User | null {
-  if (typeof window === "undefined") return null;
-  const id = window.localStorage.getItem(SESSION_KEY);
-  if (!id) return null;
-  return loadStore().users.find((u) => u.id === id) ?? null;
+export async function loginUser(
+  email: string,
+  password: string
+): Promise<{ ok: true; user: User } | { ok: false; error: string }> {
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error || !data.user) {
+    const msg =
+      error?.message === "Invalid login credentials"
+        ? "Invalid email or password."
+        : error?.message ?? "Login failed.";
+    return { ok: false, error: msg };
+  }
+  return { ok: true, user: await fetchProfile(data.user.id, data.user.email ?? email) };
 }
 
-export function logout() {
-  window.localStorage.removeItem(SESSION_KEY);
+export async function logoutUser(): Promise<void> {
+  await supabase.auth.signOut();
 }
 
-// ---- Demo org helper ----
+export async function currentUser(): Promise<User | null> {
+  const { data } = await supabase.auth.getSession();
+  const u = data.session?.user;
+  if (!u) return null;
+  return fetchProfile(u.id, u.email ?? "");
+}
 
-export function demoOrg(): Organization {
-  return loadStore().orgs[0];
+// ---- Org helper ----
+
+export async function ensureOrg(): Promise<Organization> {
+  const { data: sessionData } = await supabase.auth.getSession();
+  const userId = sessionData.session?.user?.id;
+  if (!userId) throw new Error("Not logged in.");
+
+  const { data: orgs, error: e1 } = await supabase
+    .from("orgs")
+    .select("*")
+    .order("created_at", { ascending: true })
+    .limit(1);
+  if (e1) throw new Error(e1.message);
+  if (orgs && orgs.length > 0) return mapOrg(orgs[0]);
+
+  const name = "My Organization";
+  const { data: created, error: e2 } = await supabase
+    .from("orgs")
+    .insert({ name, slug: slugify(name) + "-" + uidSafe().slice(0, 4), owner_id: userId })
+    .select("*")
+    .single();
+  if (e2 || !created) throw new Error(e2?.message ?? "Failed to create organization");
+  return mapOrg(created);
 }

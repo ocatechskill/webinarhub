@@ -2,15 +2,14 @@
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { User } from "./types";
-import { currentUser, logout as storeLogout } from "./store";
+import { currentUser, logoutUser } from "./store";
+import { supabase } from "./supabase";
 
 interface AuthCtx {
   user: User | null;
   ready: boolean;
-  login: (email: string) => boolean;
-  register: (name: string, email: string) => { ok: boolean; error?: string };
-  logout: () => void;
-  refresh: () => void;
+  logout: () => Promise<void>;
+  refresh: () => Promise<void>;
 }
 
 const Ctx = createContext<AuthCtx | null>(null);
@@ -19,36 +18,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
 
-  const refresh = useCallback(() => setUser(currentUser()), []);
+  const refresh = useCallback(async () => {
+    setUser(await currentUser());
+  }, []);
 
   useEffect(() => {
-    setUser(currentUser());
-    setReady(true);
+    let mounted = true;
+    currentUser().then((u) => {
+      if (!mounted) return;
+      setUser(u);
+      setReady(true);
+    });
+    const { data: sub } = supabase.auth.onAuthStateChange(() => {
+      currentUser().then((u) => {
+        if (mounted) setUser(u);
+      });
+    });
+    return () => {
+      mounted = false;
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
-  const login = useCallback((email: string) => {
-    // store.loginUser handles it; caller navigates. Kept here for API symmetry.
-    void email;
-    return true;
-  }, []);
-
-  const register = useCallback((name: string, email: string) => {
-    // implemented in store; pages call store directly then refresh()
-    void name;
-    void email;
-    return { ok: true };
-  }, []);
-
-  const logout = useCallback(() => {
-    storeLogout();
+  const logout = useCallback(async () => {
+    await logoutUser();
     setUser(null);
   }, []);
 
-  return (
-    <Ctx.Provider value={{ user, ready, login, register, logout, refresh }}>
-      {children}
-    </Ctx.Provider>
-  );
+  return <Ctx.Provider value={{ user, ready, logout, refresh }}>{children}</Ctx.Provider>;
 }
 
 export function useAuth() {

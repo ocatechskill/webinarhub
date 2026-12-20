@@ -22,14 +22,16 @@ export default function PublicWebinarPage() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    const w = params.slug ? getWebinarBySlug(params.slug) : undefined;
-    if (w && w.status !== "draft") {
-      setWebinar(w);
-      const firstAvailable = w.ticketTypes.find((t) => t.sold < t.capacity);
-      setSelectedTt(firstAvailable?.id ?? w.ticketTypes[0]?.id ?? "");
-    } else {
-      setNotFound(true);
-    }
+    (async () => {
+      const w = params.slug ? await getWebinarBySlug(params.slug) : undefined;
+      if (w && w.status !== "draft") {
+        setWebinar(w);
+        const firstAvailable = w.ticketTypes.find((t) => t.sold < t.capacity);
+        setSelectedTt(firstAvailable?.id ?? w.ticketTypes[0]?.id ?? "");
+      } else {
+        setNotFound(true);
+      }
+    })().catch(() => setNotFound(true));
   }, [params.slug]);
 
   if (notFound) {
@@ -50,12 +52,12 @@ export default function PublicWebinarPage() {
 
   const isPast = new Date(webinar.startsAt).getTime() < Date.now() - webinar.durationMin * 60_000;
 
-  function submitClaim(e: React.FormEvent) {
+  async function submitClaim(e: React.FormEvent) {
     e.preventDefault();
     if (!webinar) return;
     setFormError(null);
     setSubmitting(true);
-    const res = claimTicket({
+    const res = await claimTicket({
       webinarId: webinar.id,
       ticketTypeId: selectedTt,
       buyerName: name.trim(),
@@ -66,7 +68,7 @@ export default function PublicWebinarPage() {
       setFormError(res.error);
       return;
     }
-    // Phase 2: an email via Resend carries this link. In the demo we navigate directly.
+    // Phase 2b: an email via Resend carries this link. For now we navigate directly.
     setClaimedTicketId(res.ticket.id);
   }
 

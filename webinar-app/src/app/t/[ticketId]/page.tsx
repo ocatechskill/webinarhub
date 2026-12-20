@@ -13,19 +13,21 @@ export default function TicketPage() {
   const [state, setState] = useState<"loading" | "invalid" | "ready">("loading");
 
   useEffect(() => {
-    const t = params.ticketId ? getTicket(params.ticketId) : undefined;
-    if (!t || t.status !== "valid") {
-      setState("invalid");
-      return;
-    }
-    const w = getWebinar(t.webinarId);
-    if (!w) {
-      setState("invalid");
-      return;
-    }
-    setTicket(t);
-    setWebinar(w);
-    setState("ready");
+    (async () => {
+      const t = params.ticketId ? await getTicket(params.ticketId) : undefined;
+      if (!t || t.status !== "valid") {
+        setState("invalid");
+        return;
+      }
+      const w = await getWebinar(t.webinarId);
+      if (!w) {
+        setState("invalid");
+        return;
+      }
+      setTicket(t);
+      setWebinar(w);
+      setState("ready");
+    })().catch(() => setState("invalid"));
   }, [params.ticketId]);
 
   if (state === "loading") {

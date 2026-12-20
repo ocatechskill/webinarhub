@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
-import { createWebinar, demoOrg } from "@/lib/store";
+import { createWebinar, ensureOrg } from "@/lib/store";
 import WebinarForm from "@/components/WebinarForm";
 
 export default function NewWebinarPage() {
@@ -16,8 +16,9 @@ export default function NewWebinarPage() {
       <h1 className="mb-6 text-3xl font-bold text-white">Create a webinar</h1>
       <WebinarForm
         submitLabel="Save as draft"
-        onSubmit={(input) => {
-          const w = createWebinar({ orgId: demoOrg().id, ...input });
+        onSubmit={async (input) => {
+          const org = await ensureOrg();
+          const w = await createWebinar({ orgId: org.id, ...input });
           router.push(`/webinars/${w.id}`);
         }}
       />

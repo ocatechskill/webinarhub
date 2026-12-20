@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
-import { demoOrg, listTickets, listWebinars } from "@/lib/store";
-import type { Webinar } from "@/lib/types";
+import { ensureOrg, listTickets, listWebinars } from "@/lib/store";
+import type { Organization, Webinar } from "@/lib/types";
 import StatusBadge from "@/components/StatusBadge";
 
 function formatWhen(iso: string) {
@@ -20,19 +20,35 @@ function formatWhen(iso: string) {
 export default function Dashboard() {
   const { user, ready } = useAuth();
   const router = useRouter();
+  const [org, setOrg] = useState<Organization | null>(null);
   const [webinars, setWebinars] = useState<Webinar[]>([]);
+  const [ticketCount, setTicketCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (ready && !user) router.replace("/auth/login");
   }, [ready, user, router]);
 
   useEffect(() => {
-    if (user) setWebinars(listWebinars(demoOrg().id));
+    if (!user) return;
+    (async () => {
+      try {
+        const o = await ensureOrg();
+        setOrg(o);
+        const [ws, ts] = await Promise.all([listWebinars(o.id), listTickets()]);
+        setWebinars(ws);
+        setTicketCount(ts.length);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Failed to load dashboard.");
+      } finally {
+        setLoading(false);
+      }
+    })();
   }, [user]);
 
   if (!ready || !user) return null;
 
-  const totalTickets = listTickets().length;
   const published = webinars.filter((w) => w.status === "published").length;
 
   return (
@@ -41,7 +57,7 @@ export default function Dashboard() {
         <div>
           <h1 className="text-3xl font-bold text-white">Your webinars</h1>
           <p className="mt-1 text-sm text-slate-400">
-            {demoOrg().name} · {published}/10 published this month (free-tier cap)
+            {org?.name ?? "…"} · {published}/10 published this month (free-tier cap)
           </p>
         </div>
         <Link
@@ -52,22 +68,28 @@ export default function Dashboard() {
         </Link>
       </div>
 
+      {error && (
+        <p className="mb-6 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-400">
+          {error}
+        </p>
+      )}
+
       {/* Stats */}
       <div className="mb-8 grid gap-4 sm:grid-cols-3">
         {[
           { label: "Total webinars", value: webinars.length },
           { label: "Published", value: published },
-          { label: "Tickets issued", value: totalTickets },
+          { label: "Tickets issued", value: ticketCount },
         ].map((s) => (
           <div key={s.label} className="rounded-xl border border-slate-800 bg-slate-900 p-5">
             <p className="text-sm text-slate-400">{s.label}</p>
-            <p className="mt-1 text-3xl font-bold text-white">{s.value}</p>
+            <p className="mt-1 text-3xl font-bold text-white">{loading ? "…" : s.value}</p>
           </div>
         ))}
       </div>
 
       {/* List */}
-      {webinars.length === 0 ? (
+      {!loading && webinars.length === 0 ? (
         <p className="rounded-xl border border-dashed border-slate-700 p-10 text-center text-slate-500">
           No webinars yet.{" "}
           <Link href="/webinars/new" className="text-indigo-400 hover:underline">
@@ -102,10 +124,7 @@ export default function Dashboard() {
                     <td className="px-4 py-3 text-slate-400">{formatWhen(w.startsAt)}</td>
                     <td className="px-4 py-3 text-slate-300">{sold}</td>
                     <td className="px-4 py-3 text-right">
-                      <Link
-                        href={`/webinars/${w.id}/edit`}
-                        className="text-indigo-400 hover:underline"
-                      >
+                      <Link href={`/webinars/${w.id}/edit`} className="text-indigo-400 hover:underline">
                         Edit
                       </Link>
                     </td>

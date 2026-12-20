@@ -36,8 +36,8 @@ export default function Navbar() {
             <>
               <span className="hidden text-slate-500 sm:inline">{user.email}</span>
               <button
-                onClick={() => {
-                  logout();
+                onClick={async () => {
+                  await logout();
                   router.push("/");
                 }}
                 className="rounded-md border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800"

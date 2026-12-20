@@ -20,12 +20,15 @@ export default function Home() {
   const [featured, setFeatured] = useState<Webinar[]>([]);
 
   useEffect(() => {
-    setFeatured(
-      listWebinars()
-        .filter((w) => w.status === "published")
-        .sort((a, b) => +new Date(a.startsAt) - +new Date(b.startsAt))
-        .slice(0, 3)
-    );
+    (async () => {
+      const all = await listWebinars();
+      setFeatured(
+        all
+          .filter((w) => w.status === "published")
+          .sort((a, b) => +new Date(a.startsAt) - +new Date(b.startsAt))
+          .slice(0, 3)
+      );
+    })().catch(() => setFeatured([]));
   }, []);
 
   return (

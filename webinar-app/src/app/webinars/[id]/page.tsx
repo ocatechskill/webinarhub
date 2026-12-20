@@ -2,16 +2,10 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
-import {
-  getWebinar,
-  listTickets,
-  publishWebinar,
-  resetStore,
-  unpublishWebinar,
-} from "@/lib/store";
-import type { Webinar } from "@/lib/types";
+import { deleteWebinar, getWebinar, listTickets, publishWebinar, unpublishWebinar } from "@/lib/store";
+import type { Ticket, Webinar } from "@/lib/types";
 import StatusBadge from "@/components/StatusBadge";
 
 export default function WebinarDetailPage() {
@@ -19,25 +13,41 @@ export default function WebinarDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const [webinar, setWebinar] = useState<Webinar | null>(null);
-  const [, force] = useState(0);
+  const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const reload = () => {
-    if (params.id) setWebinar(getWebinar(params.id) ?? null);
-    force((n) => n + 1);
-  };
+  const reload = useCallback(async () => {
+    if (!params.id) return;
+    try {
+      const w = await getWebinar(params.id);
+      setWebinar(w ?? null);
+      if (w) setTickets(await listTickets(w.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to load webinar.");
+    } finally {
+      setLoading(false);
+    }
+  }, [params.id]);
 
   useEffect(() => {
     if (ready && !user) router.replace("/auth/login");
+  }, [ready, user, router]);
+
+  useEffect(() => {
     reload();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, user, params.id]);
+  }, [reload]);
 
   if (!ready || !user) return null;
+
+  if (loading) {
+    return <div className="mx-auto max-w-3xl px-4 py-24 text-center text-slate-500">Loading…</div>;
+  }
 
   if (!webinar) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-20 text-center text-slate-400">
-        Webinar not found.{" "}
+        {error ?? "Webinar not found."}{" "}
         <button onClick={() => router.push("/webinars")} className="text-indigo-400 hover:underline">
           Back to dashboard
         </button>
@@ -45,7 +55,6 @@ export default function WebinarDetailPage() {
     );
   }
 
-  const tickets = listTickets(webinar.id);
   const revenue = tickets.reduce((sum, t) => {
     const tt = webinar.ticketTypes.find((x) => x.id === t.ticketTypeId);
     return sum + (tt?.price ?? 0);
@@ -73,8 +82,8 @@ export default function WebinarDetailPage() {
           </Link>
           {webinar.status === "published" ? (
             <button
-              onClick={() => {
-                unpublishWebinar(webinar.id);
+              onClick={async () => {
+                await unpublishWebinar(webinar.id);
                 reload();
               }}
               className="rounded-lg border border-amber-500/40 px-4 py-2 text-sm text-amber-400 hover:bg-amber-500/10"
@@ -83,8 +92,8 @@ export default function WebinarDetailPage() {
             </button>
           ) : (
             <button
-              onClick={() => {
-                publishWebinar(webinar.id);
+              onClick={async () => {
+                await publishWebinar(webinar.id);
                 reload();
               }}
               className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
@@ -174,21 +183,20 @@ export default function WebinarDetailPage() {
 
       {/* Danger zone */}
       <section className="rounded-xl border border-rose-500/20 bg-rose-500/5 p-6">
-        <h2 className="mb-2 font-semibold text-rose-400">Demo controls</h2>
+        <h2 className="mb-2 font-semibold text-rose-400">Danger zone</h2>
         <p className="mb-3 text-sm text-slate-400">
-          This demo stores everything in your browser. Reset to wipe all webinars, tickets and accounts and
-          re-seed the sample data.
+          Deleting a webinar also removes its speakers, ticket types and issued tickets. This cannot be undone.
         </p>
         <button
-          onClick={() => {
-            if (confirm("Reset all demo data?")) {
-              resetStore();
-              router.push("/");
+          onClick={async () => {
+            if (confirm(`Delete "${webinar.title}" and all its tickets?`)) {
+              await deleteWebinar(webinar.id);
+              router.push("/webinars");
             }
           }}
           className="rounded-lg border border-rose-500/40 px-4 py-2 text-sm text-rose-400 hover:bg-rose-500/10"
         >
-          Reset demo data
+          Delete webinar
         </button>
       </section>
     </div>

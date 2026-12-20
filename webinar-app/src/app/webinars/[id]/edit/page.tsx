@@ -12,13 +12,27 @@ export default function EditWebinarPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const [webinar, setWebinar] = useState<Webinar | null>(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (ready && !user) router.replace("/auth/login");
-    if (params.id) setWebinar(getWebinar(params.id) ?? null);
-  }, [ready, user, params.id, router]);
+  }, [ready, user, router]);
+
+  useEffect(() => {
+    (async () => {
+      if (params.id) {
+        const w = await getWebinar(params.id);
+        setWebinar(w ?? null);
+      }
+      setLoading(false);
+    })();
+  }, [params.id]);
 
   if (!ready || !user) return null;
+
+  if (loading) {
+    return <div className="mx-auto max-w-3xl px-4 py-24 text-center text-slate-500">Loading…</div>;
+  }
 
   if (!webinar) {
     return (
@@ -37,8 +51,8 @@ export default function EditWebinarPage() {
       <WebinarForm
         initial={webinar}
         submitLabel="Save changes"
-        onSubmit={(input) => {
-          updateWebinar(webinar.id, input);
+        onSubmit={async (input) => {
+          await updateWebinar(webinar.id, input);
           router.push(`/webinars/${webinar.id}`);
         }}
       />
