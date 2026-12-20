@@ -149,6 +149,9 @@ export async function getWebinarBySlug(slug: string): Promise<Webinar | undefine
   return w;
 }
 
+// Free-tier soft cap (see /limits): max 10 published webinars per org per month.
+const MONTHLY_PUBLISH_LIMIT = 10;
+
 export async function createWebinar(input: {
   orgId: string;
   title: string;
@@ -159,6 +162,23 @@ export async function createWebinar(input: {
   ticketTypes: TicketType[];
   youtubeVideoId?: string | null;
 }): Promise<Webinar> {
+  // Enforce the monthly publishing cap before creating anything
+  const monthStart = new Date();
+  monthStart.setDate(1);
+  monthStart.setHours(0, 0, 0, 0);
+  const { count } = await supabase
+    .from("webinars")
+    .select("id", { count: "exact", head: true })
+    .eq("org_id", input.orgId)
+    .eq("status", "published")
+    .gte("created_at", monthStart.toISOString());
+  if ((count ?? 0) >= MONTHLY_PUBLISH_LIMIT) {
+    throw new Error(
+      `Free-tier limit reached: ${MONTHLY_PUBLISH_LIMIT} published webinars per month. ` +
+        "Unpublish or delete one, or upgrade — see /limits."
+    );
+  }
+
   const slug = slugify(input.title) + "-" + uidSafe().slice(0, 4);
   const { data: wb, error } = await supabase
     .from("webinars")

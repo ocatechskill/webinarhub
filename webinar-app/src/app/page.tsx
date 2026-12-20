@@ -135,7 +135,19 @@ export default function Home() {
 
       {/* Footer */}
       <footer className="border-t border-slate-800 py-8 text-center text-sm text-slate-600">
-        WebinarHub — planned &amp; built on free-tier infrastructure. See IMPLEMENTATION_PLAN.md.
+        WebinarHub — planned &amp; built on free-tier infrastructure.{" "}
+        <Link href="/limits" className="text-slate-500 underline hover:text-slate-300">
+          Free-tier limits
+        </Link>{" "}
+        ·{" "}
+        <a
+          href="https://github.com/ocatechskill/webinarhub"
+          className="text-slate-500 underline hover:text-slate-300"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Source
+        </a>
       </footer>
     </div>
   );

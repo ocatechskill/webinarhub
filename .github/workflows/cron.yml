@@ -1,0 +1,34 @@
+# Free cron fallback: pings both cron endpoints every 15 minutes.
+# Use this if Vercel Hobby crons are restricted — or alongside them (all
+# endpoints are idempotent: dedupe via email_events + conditional status updates).
+#
+# Required repo secrets (Settings → Secrets and variables → Actions):
+#   CRON_SECRET  — same value as the Vercel env var
+#   APP_URL      — e.g. https://webinarhub.vercel.app
+#
+# Note: GitHub scheduled workflows can be delayed under load and are disabled
+# on repos with no activity for 60 days. Prefer Vercel crons when available.
+
+name: cron
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch: {} # allows manual runs from the Actions tab
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reminders
+        run: |
+          echo "Pinging /api/cron/reminders…"
+          curl -sS -m 60 \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.APP_URL }}/api/cron/reminders" || echo "(reminders ping failed — non-fatal)"
+      - name: Lifecycle
+        run: |
+          echo "Pinging /api/cron/lifecycle…"
+          curl -sS -m 60 \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.APP_URL }}/api/cron/lifecycle" || echo "(lifecycle ping failed — non-fatal)"

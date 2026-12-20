@@ -17,9 +17,13 @@ export default function NewWebinarPage() {
       <WebinarForm
         submitLabel="Save as draft"
         onSubmit={async (input) => {
-          const org = await ensureOrg();
-          const w = await createWebinar({ orgId: org.id, ...input });
-          router.push(`/webinars/${w.id}`);
+          try {
+            const org = await ensureOrg();
+            const w = await createWebinar({ orgId: org.id, ...input });
+            router.push(`/webinars/${w.id}`);
+          } catch (e) {
+            alert(e instanceof Error ? e.message : "Failed to create webinar.");
+          }
         }}
       />
     </div>
