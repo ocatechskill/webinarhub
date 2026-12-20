@@ -30,6 +30,14 @@ export default function Navbar() {
               <Link href="/webinars/new" className="text-slate-300 hover:text-white">
                 New Webinar
               </Link>
+              {(process.env.NEXT_PUBLIC_ADMIN_EMAILS ?? "")
+                .split(",")
+                .map((e) => e.trim().toLowerCase())
+                .includes(user.email.toLowerCase()) && (
+                <Link href="/admin" className="text-amber-400 hover:text-amber-300">
+                  Admin
+                </Link>
+              )}
             </>
           )}
           {!ready ? null : user ? (
